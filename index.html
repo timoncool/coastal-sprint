@@ -1,224 +1,106 @@
 <!doctype html>
 <html lang="ru">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Кольцо на побережье</title>
-<style>
-  :root { color-scheme:dark; font-family:system-ui,sans-serif; color:#fff3de; background:#142122 }
-  * { box-sizing:border-box }
-  body { margin:0 }
-  main { width:min(100%,1920px); margin:auto; padding:clamp(8px,1.1vw,20px) }
-  header,footer { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap }
-  h1 { margin:0 0 12px; font-size:clamp(18px,3vw,25px) }
-  a { color:#d1ddd8 }
-  .stage { position:relative; overflow:hidden; border-radius:10px; background:#236481 }
-  canvas { display:block; width:100%; height:auto; aspect-ratio:16/9 }
-  .stage:fullscreen { border-radius:0; background:#0a1316 }
-  .stage:fullscreen canvas { width:100%; height:100%; object-fit:contain }
-  .fullscreen { position:absolute; left:12px; bottom:12px; background:#142226e8 }
-  .hud { position:absolute; inset:clamp(9px,2.4%,28px); pointer-events:none; font-variant-numeric:tabular-nums }
-  .metrics { display:flex; justify-content:space-between; align-items:start; gap:8px }
-  .tachometer { width:clamp(116px,16vw,220px) }
-  .tachometer-top { display:flex; gap:.5em; align-items:baseline; justify-content:space-between }
-  #gear { display:inline-block; min-width:1ch; color:#fff3de }
-  #gear[data-shifting] { color:#ffcf7e }
-  .tach-track { position:relative; height:.44em; margin-top:.2em; overflow:hidden; border-radius:2px; background:#59717588 }
-  .tach-track::after { position:absolute; inset:0 0 0 85.5%; content:""; background:#bb4f4c65 }
-  .tach-fill { position:absolute; inset:0; background:linear-gradient(90deg,#57b8a7 10%,#b9dec5 63%,#f4c976 84%,#ff786a 93%); transform:scaleX(.138); transform-origin:left; transition:transform 55ms linear }
-  .tachometer .rpm { font-size:.63em; letter-spacing:.03em }
-  .panel { display:grid; gap:3px; padding:.44em .7em; min-width:5ch; background:#142226dd; color:#fff3de; border:1px solid #c5ddc555; border-radius:5px; font-size:clamp(11px,1.6vw,19px) }
-  .panel span { font-size:.67em; color:#cad7c7 }
-  .meters { position:absolute; right:0; bottom:0; gap:.4em }
-  .meters label { display:flex; justify-content:space-between; align-items:center; gap:.7em; font-size:.76em }
-  progress { width:clamp(45px,11vw,144px); height:.6em; accent-color:#f8b569 }
-  #boost { accent-color:#74dff9 }
-  #message { position:absolute; left:50%; top:33%; transform:translate(-50%,-50%); padding:.17em .5em; border-radius:5px; background:#142226dd; font-size:clamp(18px,4vw,58px); font-weight:800; text-align:center; white-space:nowrap }
-  #message:empty { display:none }
-  .setting { display:inline-flex; align-items:center; gap:.35em }
-  footer { margin-top:12px; justify-content:flex-start; color:#d1ddd8; font-size:14px }
-  button { background:#243a3a; color:#fff3de; border:1px solid #587070; border-radius:5px; padding:.57em .9em; font:inherit; cursor:pointer }
-  button:disabled { opacity:.5; cursor:default }
-  button:focus-visible,a:focus-visible { outline:2px solid #f8b569; outline-offset:3px }
-</style>
-<main>
-  <header><h1>Кольцо на побережье</h1><a href="./viewer.html">Осмотр сцены</a></header>
-  <div class="stage">
-    <canvas width="1200" height="675" aria-label="Гоночная трасса"></canvas>
-    <div class="hud">
-      <div class="metrics">
-        <div class="panel"><b id="place">4 / 4</b><span>Место</span></div>
-        <div class="panel"><b id="time">00.00</b><span>Время</span></div>
-        <div class="panel tachometer">
-          <div class="tachometer-top"><b><span id="speed">0</span> <span>км/ч</span></b><strong id="gear" aria-label="Передача">1</strong></div>
-          <div id="tach" class="tach-track" role="meter" aria-label="Обороты двигателя" aria-valuemin="0" aria-valuemax="7600" aria-valuenow="1050"><div id="tach-fill" class="tach-fill"></div></div>
-          <span class="rpm"><span id="rpm">1050</span> об/мин</span>
-        </div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101619">
+  <meta name="description" content="Воксельная аркадная гонка по побережью. Дневной и ночной заезды с оружием на трассе.">
+  <title>Voxel Racing</title>
+  <link rel="stylesheet" href="./sprint.css?v=bad52daebffa">
+  <script type="module" src="./sprint-ui.mjs?v=bad52daebffa"></script>
+</head>
+<body>
+<main class="shell">
+  <header class="masthead">
+    <a class="brand" href="./" aria-label="Voxel Racing — главная">
+      <span class="flag" aria-hidden="true"></span>
+      <span>Voxel Racing</span>
+    </a>
+    <a class="scene-link" href="./viewer.html?v=bad52daebffa">Осмотр трассы ↗</a>
+  </header>
+  <section class="stage" data-screen="menu" data-course="day" aria-label="Игровое поле">
+    <div class="game-plane">
+    <canvas width="1200" height="675" tabindex="-1" aria-label="Гоночная трасса"></canvas>
+    <canvas id="game-ui" width="600" height="338" aria-hidden="true"></canvas>
+    <div class="toolbar">
+      <button type="button" id="help" class="tool" aria-label="Помощь" title="Помощь">?</button>
+      <button type="button" id="sound" class="tool" aria-pressed="false" aria-label="Включить звук" title="Включить звук"><span class="speaker" aria-hidden="true"></span></button>
+      <button type="button" id="fullscreen" class="tool" aria-pressed="false" aria-label="Полный экран" title="Полный экран (F)"><span class="expand" aria-hidden="true"></span></button>
+      <button type="button" id="pause" title="Пауза (Esc)" hidden>Пауза</button>
+    </div>
+
+    <section class="title-screen" id="menu" aria-labelledby="game-title">
+      <div class="title-copy">
+        <h1 id="game-title">Voxel Racing</h1>
+        <button type="button" id="start" class="primary" disabled>Старт <span aria-hidden="true">↗</span></button>
+        <p id="load-status" class="load-status" role="status">Загружаем трассу…</p>
       </div>
-      <div class="panel meters">
-        <label><span id="lap">Круг 1/2</span> <progress id="route" value="0" max="1"></progress></label>
+    </section>
+
+    <section class="hud" id="hud" aria-label="Показатели заезда" hidden>
+      <div class="race-stats panel">
+        <div><small>Место</small><strong id="place">4 / 4</strong></div>
+        <div><small>Время</small><strong id="time">00.00</strong></div>
+        <div><small>Очки</small><strong id="score">0</strong></div>
+      </div>
+      <div class="route panel"><small>Круг 1/1</small><progress id="route" value="0" max="1" aria-label="Прогресс круга"></progress></div>
+      <div class="meters panel">
+        <div id="drive-bonus" role="status" hidden></div>
+        <label>Кузов <progress id="health" value="100" max="100"></progress><b id="health-value">100%</b></label>
         <label>Нитро <progress id="boost" value="1" max="1"></progress></label>
       </div>
-      <div id="message" role="status">Загрузка трассы…</div>
+      <div class="weapons panel" aria-label="Боезапас">
+        <span class="slot gun" data-unarmed><small>Пулемёт</small><b id="gun-ammo">—</b><kbd>ЛКМ</kbd></span>
+        <span class="slot rocket" data-unarmed><small>Ракета</small><b id="rocket-ammo">—</b><kbd>ПКМ</kbd></span>
+        <span class="slot mine" data-unarmed><small>Мина</small><b id="mine-ammo">—</b><kbd>Колесо</kbd></span>
+      </div>
+      <div class="tachometer panel">
+        <div class="tachometer-top"><div><strong id="speed">0</strong> <small>км/ч</small></div><b id="gear" aria-label="Передача">1</b></div>
+        <div id="tach" class="tach-track" role="meter" aria-label="Обороты двигателя" aria-valuemin="0" aria-valuemax="7600" aria-valuenow="1050"><div id="tach-fill" class="tach-fill"></div></div>
+        <small><span id="rpm">1050</span> об/мин</small>
+      </div>
+      <div id="message" role="status"></div>
+      <div class="panel" id="combat-notice" role="status"></div>
+      <div id="hit-marker" aria-hidden="true" hidden>✧</div>
+    </section>
+
+    <div class="veil" id="overlay" hidden>
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+        <p class="kicker" id="overlay-course"></p>
+        <h2 id="overlay-title">Пауза</h2>
+        <p id="result" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="primary" id="resume">Продолжить <span aria-hidden="true">↗</span></button>
+          <button type="button" class="primary" id="next" hidden>Дальше · ночной заезд <span aria-hidden="true">↗</span></button>
+          <button type="button" id="restart">Начать заново</button>
+          <button type="button" id="stop">Выйти в меню</button>
+        </div>
+      </section>
     </div>
-    <button class="fullscreen" type="button" aria-pressed="false" title="Полный экран (F)">Полный экран</button>
-  </div>
-  <footer>
-    <button id="start" disabled>Старт</button><button id="sound" type="button" aria-pressed="false">Включить звук</button>
-    <label class="setting"><input id="headlights" type="checkbox" checked> Фары</label>
-    <label class="setting"><input id="blur" type="checkbox" checked> Размытие на скорости</label>
-    <label class="setting"><input id="night" type="checkbox"> Ночной режим</label>
-    <span>WASD или стрелки · удерживай S для заднего хода · Пробел — ручник · Shift — нитро · R — рестарт</span>
-    <span>Удерживай C — задний вид · L — фары · поворотники включаются автоматически</span>
+    <div class="veil" id="help-overlay" hidden>
+      <section class="dialog help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <h2 id="help-title">Управление</h2>
+        <dl>
+          <dt>Руль и педали</dt><dd>WASD или стрелки. Удерживай S для заднего хода.</dd>
+          <dt>Нитро и ручник</dt><dd>Shift и Пробел. Удерживай C, чтобы посмотреть назад.</dd>
+          <dt>Оружие</dt><dd>ЛКМ или Z — пулемёт, ПКМ или X — ракета, прокрутка колеса, нажатие на колесо или V — мина.</dd>
+          <dt>Ящики на трассе</dt><dd>Подбирай ящики ради оружия и боезапаса. При полном запасе ящик даёт 100 очков.</dd>
+          <dt>Заряд нитро</dt><dd>Держись за другой машиной, чтобы набрать скорость и нитро. Близкий проезд без касания, управляемый занос и езда по встречной тоже пополняют запас.</dd>
+          <dt>Меню</dt><dd>Esc — пауза, R — заново, F — полный экран, L — фары.</dd>
+        </dl>
+        <button type="button" class="primary" id="help-close">Назад <span aria-hidden="true">↵</span></button>
+      </section>
+    </div>
+    </div>
+  </section>
+  <footer class="controls">
+    <div><strong>Вождение</strong><span><kbd>WASD</kbd> или <kbd>↑↓←→</kbd> · <kbd>Shift</kbd> нитро · <kbd>Пробел</kbd> ручник · <kbd>C</kbd> назад</span></div>
+    <div><strong>Оружие</strong><span><kbd>ЛКМ / Z</kbd> пулемёт · <kbd>ПКМ / X</kbd> ракета · <kbd>Колесо / V</kbd> мина</span></div>
+    <div class="settings">
+      <label><input id="headlights" type="checkbox" checked> Фары</label>
+      <label><input id="blur" type="checkbox" checked> Размытие</label>
+    </div>
   </footer>
 </main>
-<script type="module">
-  import {createSprintAudio} from './sprint-audio.mjs';
-  const $=id=>document.getElementById(id);
-  const canvas=document.querySelector('canvas'), start=$('start'), sound=$('sound');
-  const headlights=$('headlights'), blur=$('blur'), night=$('night');
-  const message=$('message'), place=$('place'), time=$('time'), speed=$('speed'), gear=$('gear'), route=$('route'), boost=$('boost');
-  const lap=$('lap');
-  const rpm=$('rpm'),tach=$('tach'),tachFill=$('tach-fill');
-  let lastShift=0,shiftUntil=0;
-  const stage=document.querySelector('.stage'), fullscreen=document.querySelector('.fullscreen');
-  const keys=new Set();
-  const controls={
-    KeyW:'gas',ArrowUp:'gas',KeyS:'brake',ArrowDown:'brake',
-    KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',
-    Space:'slide',ShiftLeft:'boost',ShiftRight:'boost',KeyC:'rearView'
-  };
-  let worker,ready=false,started=false,status,engine;
-  let soundWanted=true;
-  async function toggleFullscreen(){
-    try{
-      if(document.fullscreenElement===stage)await document.exitFullscreen();
-      else await stage.requestFullscreen();
-    }catch{
-      fullscreen.title='Браузер не разрешил полноэкранный режим';
-    }
-  }
-  fullscreen.hidden=!document.fullscreenEnabled;
-  fullscreen.addEventListener('click',()=>{fullscreen.blur();void toggleFullscreen();});
-  document.addEventListener('fullscreenchange',()=>{
-    const active=document.fullscreenElement===stage;
-    fullscreen.textContent=active?'Выйти из полного экрана':'Полный экран';
-    fullscreen.setAttribute('aria-pressed',String(active));
-  });
-  function updateEffects(){
-    worker?.postMessage({headlights:headlights.checked,blur:blur.checked,night:night.checked});
-  }
-  headlights.addEventListener('change',updateEffects);
-  blur.addEventListener('change',updateEffects);
-  night.addEventListener('change',updateEffects);
-  const has=action=>[...keys].some(code=>controls[code]===action);
-  function input(){
-    worker?.postMessage({rearView:has('rearView'),input:{throttle:Number(has('gas')),brake:Number(has('brake')),
-      steer:Number(has('right'))-Number(has('left')),slide:has('slide'),boost:has('boost')}});
-  }
-  function reset(){
-    if(!ready)return;
-    if(soundWanted)void enableSound();
-    started=true;
-    start.textContent='Заново';
-    message.textContent='3';
-    worker.postMessage({reset:true});
-  }
-  function setHud(hud){
-    status=hud;
-    place.textContent=hud.rank+' / 4';
-    speed.textContent=hud.speed;
-    gear.textContent=hud.gear<0?'R':hud.gear;
-    const revolutions=Math.round(Math.max(0,Math.min(7600,hud.rpm)));
-    rpm.textContent=revolutions;
-    tach.setAttribute('aria-valuenow',String(revolutions));
-    tachFill.style.transform='scaleX('+revolutions/7600+')';
-    if(hud.shiftId>lastShift)shiftUntil=hud.elapsed+.24;
-    if(hud.shiftId<lastShift)shiftUntil=0;
-    lastShift=hud.shiftId;
-    gear.toggleAttribute('data-shifting',hud.elapsed<shiftUntil);
-    time.textContent=hud.elapsed.toFixed(2).padStart(5,'0');
-    route.value=hud.progress;
-    lap.textContent='Круг '+hud.lap+'/'+hud.lapCount;
-    boost.value=hud.boost;
-    if(started)message.textContent=hud.done?'Финиш · '+hud.rank+' место':
-      hud.count?String(hud.count):hud.elapsed<.58?'Старт!':'';
-    updateSound();
-  }
-  function updateSound(){
-    const enabled=soundWanted&&engine?.context.state==='running';
-    sound.setAttribute('aria-pressed',String(enabled));
-    sound.textContent=enabled?'Выключить звук':'Включить звук';
-    engine?.update(status,enabled&&!document.hidden);
-  }
-  async function enableSound(){
-    try{
-      const Context=window.AudioContext||window.webkitAudioContext;
-      if(!Context)throw new Error('Web Audio недоступен');
-      if(!engine){
-        const context=new Context();
-        engine=createSprintAudio(context);
-        context.addEventListener('statechange',updateSound);
-      }
-      if(engine.context.state!=='running')await engine.context.resume();
-      sound.removeAttribute('title');
-      updateSound();
-    }catch(error){
-      sound.title=error.message;
-      updateSound();
-    }
-  }
-  sound.addEventListener('click',()=>{
-    soundWanted=sound.getAttribute('aria-pressed')!=='true';
-    if(soundWanted)void enableSound();
-    updateSound();
-  });
-  window.addEventListener('keydown',event=>{
-    if(event.code==='KeyF'&&!event.repeat&&document.fullscreenEnabled){
-      event.preventDefault();void toggleFullscreen();return;
-    }
-    if(event.code==='KeyR'&&!event.repeat){event.preventDefault();reset();return;}
-    if(event.code==='KeyL'&&!event.repeat){headlights.checked=!headlights.checked;updateEffects();return;}
-    if(!controls[event.code]||(event.code==='Space'&&(event.target instanceof HTMLButtonElement||event.target instanceof HTMLInputElement)))return;
-    event.preventDefault();
-    if(!keys.has(event.code)){keys.add(event.code);input();}
-  });
-  window.addEventListener('keyup',event=>{if(keys.delete(event.code))input();});
-  window.addEventListener('blur',()=>{keys.clear();input();});
-  document.addEventListener('visibilitychange',()=>{
-    worker?.postMessage({hidden:document.hidden});
-    updateSound();
-  });
-  function fail(error){
-    ready=false;
-    start.disabled=true;
-    message.textContent=error;
-    worker?.terminate();
-    soundWanted=false;
-    updateSound();
-  }
-  start.addEventListener('click',()=>{
-    if(!ready)return;
-    start.blur();
-    reset();
-  });
-  if(!navigator.gpu||!canvas.transferControlToOffscreen)fail('Нужен браузер с WebGPU');
-  else{
-    worker=new Worker('./sprint-worker.mjs',{type:'module'});
-    const timeout=setTimeout(()=>fail('Трасса не загрузилась'),62000);
-    worker.onerror=()=>{clearTimeout(timeout);fail('Не удалось запустить заезд');};
-    worker.onmessage=({data})=>{
-      if(data.error){clearTimeout(timeout);fail(data.error);return;}
-      if(data.hud)setHud(data.hud);
-      if(data.ready){
-        clearTimeout(timeout);
-        ready=true;
-        start.disabled=false;
-        message.textContent='К старту';
-      }
-    };
-    const offscreen=canvas.transferControlToOffscreen();
-    worker.postMessage({canvas:offscreen,hidden:document.hidden,headlights:headlights.checked,
-      blur:blur.checked,night:night.checked},[offscreen]);
-  }
-</script>
+</body>
 </html>

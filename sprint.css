@@ -1,0 +1,51 @@
+:root {
+  color-scheme:dark;
+  font-family:"Segoe UI",Arial,sans-serif;
+  color:#f7f4e8; background:#101619;
+  --muted:#bac7c6; --cream:#ffe9ae;
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; min-height:100vh; }
+body::before {
+  position:fixed; z-index:-1; inset:0; content:"";
+  background:linear-gradient(110deg,#101719f6,#101719cb),url("./sprint-cover.webp?v=bad52daebffa") center / cover;
+}
+.shell {
+  --frame-width:min(100%,max(720px,calc((100dvh - 98px) * 1.7778)));
+  width:min(100%,1510px); margin:auto; padding:14px clamp(12px,3vw,45px) 24px;
+}
+.stage,.controls,.masthead { max-width:var(--frame-width); margin-inline:auto }
+.masthead { display:flex; justify-content:space-between; align-items:center; gap:14px; min-height:48px; margin-bottom:12px }
+.brand { display:inline-flex; align-items:center; gap:10px; font-weight:850; font-size:15px }
+.flag {
+  width:22px; height:17px; transform:skew(-13deg);
+  background:conic-gradient(#ffe7ad 25%,#e97558 0 50%,#ffe7ad 0 75%,#e97558 0) 0 0 / 11px 11px;
+}
+a { color:inherit; text-decoration:none }
+a:hover { color:var(--cream) }
+.scene-link { font-size:13px; color:var(--muted) }
+.stage {
+  position:relative; display:grid; place-items:center; overflow:hidden; width:100%; aspect-ratio:16 / 9;
+  border:1px solid #ffffff26; border-radius:11px; background:#10191d; box-shadow:0 24px 78px #0008;
+}
+.game-plane { width:100%; aspect-ratio:16 / 9; position:relative; overflow:hidden }
+canvas { display:block; position:absolute; inset:0; width:100%; height:100%; outline:none }
+#game-ui { pointer-events:none; image-rendering:pixelated }
+.stage:fullscreen { width:100%; height:100%; aspect-ratio:auto; max-width:none; border:0; border-radius:0; background:#080d11 }
+.stage:fullscreen .game-plane { width:min(100vw,calc(100dvh * 1.7778)) }
+.toolbar,.title-screen,.hud,.veil {
+  position:absolute; inset:0; overflow:hidden; opacity:0; pointer-events:none;
+}
+.controls { display:grid; grid-template-columns:1fr 1fr auto; gap:12px 22px; margin-top:16px; color:var(--muted); font-size:12px }
+.controls > div { display:grid; gap:4px }
+.controls strong { color:#e9ece2 }
+kbd { font:inherit; font-weight:700; color:#f6efe1 }
+.controls .settings { display:flex; flex-wrap:wrap; gap:7px 13px; align-items:center; }
+.settings label { display:inline-flex; align-items:center; gap:4px }
+.settings input { accent-color:#f7cc88 }
+@media (max-width:950px) { .controls { grid-template-columns:1fr 1fr } }
+@media (max-width:600px) {
+  .masthead { min-height:38px }
+  .controls { grid-template-columns:1fr; gap:9px }
+}

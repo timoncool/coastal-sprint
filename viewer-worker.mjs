@@ -1,4 +1,14 @@
-// scene-kit/player/camera.js
+
+async function pagesFetch(path, options) {
+  const isBinary = path.endsWith('.bin') || path.startsWith('/sprint-section/');
+  const file = path.startsWith('/sprint-section/') ? path.slice(1) + '.bin.gz'
+    : path.slice(1) + (isBinary ? '.gz' : '.json');
+  const response = await fetch('./' + file + '?v=bad52daebffa', options);
+  return isBinary && response.ok
+    ? new Response(response.body.pipeThrough(new DecompressionStream('gzip')))
+    : response;
+}
+// ../ink-studio-super-lab/scene-kit/player/camera.js
 var FRAMED = 3 / 2;
 var TILT_LIMIT = 86 * Math.PI / 180;
 function viewFrom(header, yaw, pitch, zoom) {
@@ -6,20 +16,71 @@ function viewFrom(header, yaw, pitch, zoom) {
   return { eye: [x + distance * back[0], y + distance * back[1], z + distance * back[2]], right, up, back, distance };
 }
 
-// scene-kit/scenes/coastal-race/sprint-effects.mjs
+// ../ink-studio-super-lab/scene-kit/scenes/coastal-race/sprint-effects.mjs
 var maxParticles = 420;
 var clamp01 = (value) => Math.max(0, Math.min(1, value));
-function createRaceEffects(carCount) {
+function createRaceEffects(carCount, damage) {
   const particles = [];
   let marks = [];
   let lastTime;
   let sequence = 0;
   let speedEffect = 0, boostEffect = 0;
-  function emit(x, y, z, kind, vx, vy, vz, size, life, yaw = 0, shape = 0.65) {
+  let rocketTrails = /* @__PURE__ */ new Map();
+  function emit(x, y, z, kind, vx, vy, vz, size, life, yaw = 0, shape = 0.65, spin = 0) {
     if (particles.length === maxParticles) particles.shift();
-    particles.push({ x, y, z, kind, vx, vy, vz, size, life, yaw, shape, age: 0 });
+    particles.push({ x, y, z, kind, vx, vy, vz, size, life, yaw, shape, spin, age: 0 });
   }
-  function sparks(point, car, strength, count) {
+  function chip(index, point, car, original, strength, scraping) {
+    if (!damage) return;
+    const c = Math.cos(car.yaw), s = Math.sin(car.yaw);
+    const dx = point.x - car.x, dz = point.z - car.z;
+    const local = [dx * c - dz * s, (scraping ? 0.43 : 0.5) + strength * 0.19 - original.origin[1], dx * s + dz * c];
+    const normal = [point.nx * c - point.nz * s, 0, point.nx * s + point.nz * c];
+    const removed = damage.strike(index, local, normal, strength, scraping);
+    let fragments = removed;
+    if (!scraping && strength > 0.52) {
+      const clusters = /* @__PURE__ */ new Map();
+      for (const voxel of removed) {
+        const key = voxel.pos.map((n) => Math.floor(n / 0.095)).join(",") + "," + voxel.material;
+        const group = clusters.get(key);
+        if (group) {
+          group.cells++;
+          continue;
+        }
+        clusters.set(key, { ...voxel, cells: 1 });
+      }
+      fragments = [...clusters.values()];
+    }
+    const count = Math.min(fragments.length, scraping ? 3 : Math.round(9 + strength * 35));
+    const roll = car.roll ?? 0, pitch = car.pitch ?? 0;
+    const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    for (let i = 0; i < count; i++) {
+      const voxel = fragments[Math.floor((i + 0.5) * fragments.length / count)];
+      const [x, y, z] = voxel.pos;
+      const rx = x * cr - (y - 0.34) * sr, ry = x * sr + (y - 0.34) * cr;
+      const rz = z * cp + ry * sp, py = original.origin[1] + 0.34 + ry * cp - z * sp;
+      const px = car.x + rx * c + rz * s, pz = car.z + rz * c - rx * s;
+      const seed = ++sequence, spread = Math.sin(seed * 7.13), lift = 0.5 + 0.5 * Math.sin(seed * 2.91);
+      const kick = 0.58 + strength * 4.7 + lift * 1.5;
+      const vx = (car.vx ?? 0) * (0.24 + 0.18 * lift) - point.nx * kick + point.nz * spread * (2 + strength * 4);
+      const vz = (car.vz ?? 0) * (0.24 + 0.18 * lift) - point.nz * kick - point.nx * spread * (2 + strength * 4);
+      emit(
+        px,
+        py,
+        pz,
+        7,
+        vx,
+        0.6 + lift * (1.8 + strength * 3.8),
+        vz,
+        Math.min(0.074, voxel.size * Math.cbrt(voxel.cells ?? 1) * (scraping ? 0.5 : 0.54 + strength * lift)),
+        0.9 + lift * 1.45,
+        seed * 0.43,
+        original.palette[voxel.material][0],
+        spread * 9.2
+      );
+    }
+  }
+  function sparks(point, car, strength, count, y = 0.31) {
     for (let i = 0; i < count; i++) {
       const spread = Math.sin(++sequence * 2.42);
       const kick = 1.7 + strength * 2.6 + Math.abs(spread) * 1.7;
@@ -27,7 +88,7 @@ function createRaceEffects(carCount) {
       const vz = (car.vz ?? 0) * 0.28 + point.nz * kick + point.nx * spread * 1.6;
       emit(
         point.x,
-        0.31 + spread * 0.09,
+        y + spread * 0.09,
         point.z,
         3,
         vx,
@@ -40,7 +101,131 @@ function createRaceEffects(carCount) {
       );
     }
   }
-  function update(time, camera2, cars) {
+  function combatEffects(frame, camera2, cars) {
+    const nextTrails = /* @__PURE__ */ new Map();
+    for (const shot of frame?.shots ?? []) {
+      if (shot.kind !== "rocket") continue;
+      const x = shot.x - shot.nx * 0.75, z = shot.z - shot.nz * 0.75;
+      const previous = rocketTrails.get(shot.id);
+      const gap = previous ? Math.hypot(x - previous.x, z - previous.z) : 1;
+      if (gap < 0.32) {
+        nextTrails.set(shot.id, previous);
+        continue;
+      }
+      const count = previous ? Math.min(5, Math.ceil(gap / 0.49)) : 1;
+      for (let i = 1; i <= count; i++) {
+        const blend = i / count, grain = Math.sin(++sequence * 4.89);
+        const px = previous ? previous.x + (x - previous.x) * blend : x;
+        const pz = previous ? previous.z + (z - previous.z) * blend : z;
+        emit(
+          px + grain * 0.067,
+          1.06,
+          pz,
+          15,
+          -shot.nx * 0.48,
+          0.32 + grain * 0.09,
+          -shot.nz * 0.48,
+          0.092 + Math.abs(grain) * 0.053,
+          0.48 + Math.abs(grain) * 0.23,
+          sequence * 0.6
+        );
+      }
+      nextTrails.set(shot.id, { x, z });
+    }
+    rocketTrails = nextTrails;
+    for (const hit of frame?.effects ?? []) {
+      const car = cars[hit.index];
+      if (hit.kind === "bulletHit" || hit.kind === "blastHit") {
+        const strength = hit.kind === "bulletHit" ? 0.19 : 0.66;
+        chip(hit.index, hit, car, camera2.raceCars[hit.index], strength, false);
+        sparks(hit, car, strength, hit.kind === "bulletHit" ? 4 : 12, 0.56);
+      }
+      if (hit.kind === "muzzle" || hit.kind === "launch") {
+        const launch = hit.kind === "launch";
+        emit(hit.x, launch ? 1.06 : 0.98, hit.z, 12, hit.nx * 3, 0.3, hit.nz * 3, launch ? 0.25 : 0.13, launch ? 0.14 : 0.065, 0, 0.88);
+        if (launch) {
+          emit(hit.x - hit.nx * 0.45, 0.94, hit.z - hit.nz * 0.45, 15, -hit.nx * 2, 0.46, -hit.nz * 2, 0.2, 0.54);
+          emit(hit.x - hit.nx * 0.71, 0.88, hit.z - hit.nz * 0.71, 12, -hit.nx * 3, 0.26, -hit.nz * 3, 0.12, 0.12, 0, 0.45);
+        }
+      }
+      if (hit.kind === "mineDrop") sparks(hit, {}, 0.26, 5, 0.13);
+      if (hit.kind === "railHit") sparks(hit, {}, 0.24, 3, 0.65);
+      if (hit.kind === "pickup") {
+        for (let i = 0; i < 9; i++) emit(
+          hit.x,
+          0.58,
+          hit.z,
+          7,
+          Math.cos(i) * 2,
+          1.2 + Math.sin(i),
+          Math.sin(i) * 2,
+          0.043,
+          0.32,
+          i,
+          11075558,
+          3
+        );
+      }
+      if (!["rocketBlast", "mineBlast", "wreck"].includes(hit.kind)) continue;
+      const wreck = hit.kind === "wreck", mine = hit.kind === "mineBlast";
+      const ground = mine ? 0.2 : 0.77;
+      emit(hit.x, ground, hit.z, 12, 0, 0.95, 0, wreck ? 0.97 : mine ? 0.48 : 0.79, 0.14, 0, 0.98);
+      for (let i = 0; i < (wreck ? 24 : 18); i++) {
+        const yaw = i * 2.399 + hit.id * 0.8, speed = 2.3 + i % 5 * 1.02;
+        const spread = mine ? (i % 7 / 6 - 0.5) * hit.halfWidth * 2 : 0;
+        const x = mine ? hit.x + hit.nz * spread : hit.x, z = mine ? hit.z - hit.nx * spread : hit.z;
+        const sx = Math.cos(yaw), sz = Math.sin(yaw);
+        emit(
+          x,
+          ground + i % 3 * 0.14,
+          z,
+          i % 3 === 0 ? 12 : 15,
+          sx * speed,
+          0.8 + i % 4 * (mine ? 0.69 : 1.22),
+          sz * speed,
+          0.16 + i % 4 * 0.065,
+          0.31 + i % 5 * 0.19,
+          yaw,
+          0.35
+        );
+        emit(
+          x,
+          ground + 0.06,
+          z,
+          3,
+          sx * (speed + 4),
+          1.4 + i % 4 * 0.93,
+          sz * (speed + 4),
+          0.037 + i % 3 * 0.01,
+          0.28 + i % 5 * 0.047,
+          yaw,
+          1.22
+        );
+        if (i % 2 === 0) emit(x, 0.084, z, 2, sx * 7, 0.13, sz * 7, 0.17, 0.44, yaw);
+      }
+      if (!wreck) continue;
+      const original = camera2.raceCars[hit.index], s = Math.sin(car.yaw), c = Math.cos(car.yaw);
+      for (const voxel of damage.fragments(hit.index, 94)) {
+        const [u, y, v] = voxel.pos, x = u * c + v * s, z = v * c - u * s;
+        const angle = ++sequence * 2.399, kick = 2 + 3 * (0.5 + 0.5 * Math.sin(sequence * 2.7));
+        emit(
+          hit.x + x,
+          original.origin[1] + y,
+          hit.z + z,
+          7,
+          x * 1.7 + Math.cos(angle) * kick,
+          2.1 + 3.8 * Math.abs(Math.sin(angle * 0.77)),
+          z * 1.7 + Math.sin(angle) * kick,
+          0.047 + Math.min(0.047, voxel.size),
+          1.15 + Math.abs(Math.cos(angle)) * 1.45,
+          angle,
+          original.palette[voxel.material][0],
+          Math.sin(angle) * 11
+        );
+      }
+    }
+  }
+  function update(time, camera2, cars, frame) {
     const dt = Math.min(0.05, Math.max(0, time - (lastTime ?? time)));
     lastTime = time;
     const response = 1 - Math.exp(-dt * 9);
@@ -53,16 +238,41 @@ function createRaceEffects(carCount) {
         particles.splice(i, 1);
         continue;
       }
-      const drag = p.kind === 3 ? 1 : Math.exp(-dt * (p.kind === 6 ? 1.85 : 3.4));
+      const drag = p.kind === 3 || p.kind === 7 ? 1 : Math.exp(-dt * (p.kind === 6 ? 1.85 : 3.4));
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       p.vx *= drag;
       p.vz *= drag;
       if (p.kind === 3) p.vy -= dt * 7.4;
+      if (p.kind === 7) {
+        p.vy -= dt * 9.81;
+        p.yaw += p.spin * dt;
+        if (p.y < p.size) {
+          p.y = p.size;
+          p.vy = p.vy < -0.7 ? -p.vy * 0.34 : 0;
+          const friction = Math.exp(-dt * 15);
+          p.vx *= friction;
+          p.vz *= friction;
+          p.spin *= friction;
+        }
+      }
     }
+    combatEffects(frame, camera2, cars);
     cars.forEach((car, i) => {
-      const history = marks[i] ??= { smoke: 0, hit: 0, boost: false, jet: 0, sparkDelay: 0, rearContact: [] };
+      const history = marks[i] ??= { smoke: 0, hit: 0, boost: false, jet: 0, sparkDelay: 0, rearContact: [], chipDelay: 0 };
+      if (history.generation !== car.generation) {
+        if (history.generation !== void 0) damage.reset(i);
+        history.generation = car.generation;
+        history.hit = car.generation ? car.hit : 0;
+        history.rearContact = [];
+      }
+      if (car.dead) {
+        history.hit = car.hit;
+        history.boost = false;
+        history.rearContact = [];
+        return;
+      }
       const original = camera2.raceCars[i];
       const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
       const ax = original.rearAxle;
@@ -71,6 +281,10 @@ function createRaceEffects(carCount) {
       const lateral = car.lateral ?? car.lane ?? 0;
       const side = Math.sign(lateral);
       const along = car.vx ?? 0, forward = car.vz ?? 0;
+      if (car.health < 33 && (history.damageSmoke ?? 0) <= time) {
+        emit(car.x + s * 0.82, 0.72, car.z + c * 0.82, 5, along * 0.09, 0.48, forward * 0.09, 0.115, 0.61);
+        history.damageSmoke = time + 0.13;
+      }
       const puffChance = car.speed > 6 ? clamp01(((car.slip ?? 0) - 0.13) * 4 + (car.drift ?? 0) * 0.86) : 0;
       const shoulder = car.speed > 8 && Math.abs(lateral) + track > (car.shoulderStart ?? 5.1);
       const wheels = [-1, 1].map((side2) => [car.x + c * side2 * track + s * rear, car.z - s * side2 * track + c * rear]);
@@ -120,14 +334,21 @@ function createRaceEffects(carCount) {
       if (car.hit > history.hit && car.hitContact) {
         const strength = car.hitStrength ?? 0;
         sparks(car.hitContact, car, strength, 4 + Math.round(strength * 8));
+        chip(i, car.hitContact, car, original, strength, false);
         history.sparkDelay = 0.07;
+        history.chipDelay = 0.16;
       }
       history.sparkDelay = Math.max(0, history.sparkDelay - dt);
+      history.chipDelay = Math.max(0, history.chipDelay - dt);
       if (car.scrapeContact && (car.scrape ?? 0) > 0.24 && car.speed > 6 && history.sparkDelay === 0) {
         const point = car.scrapeContact;
         if (Math.hypot(point.x - car.x, point.z - car.z) < 3.1) {
           sparks(point, car, car.scrape * 0.62, 1 + Math.round(car.scrape * 3));
           history.sparkDelay = 0.05;
+          if (history.chipDelay === 0) {
+            chip(i, point, car, original, car.scrape, true);
+            history.chipDelay = 0.23;
+          }
         }
       }
       if (car.boosting && !history.boost) {
@@ -183,6 +404,7 @@ function createRaceEffects(carCount) {
       particles.length = 0;
       marks = Array(carCount);
       lastTime = void 0;
+      rocketTrails.clear();
       speedEffect = 0;
       boostEffect = 0;
       sequence = 0;
@@ -191,7 +413,383 @@ function createRaceEffects(carCount) {
   };
 }
 
-// scene-kit/scenes/coastal-race/viewer-gpu.mjs
+// ../ink-studio-super-lab/scene-kit/scenes/coastal-race/voxel-damage.mjs
+var chunkSize = 24;
+var axes2 = [[1, 2], [2, 0], [0, 1]];
+var neighbours = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+var dirtyNeighbours = [[0, 0, 0], ...neighbours];
+var levels = (axes) => axes.map((values) => values.length - 1);
+function shapeFrom({ axes, runs }) {
+  const size = levels(axes);
+  const cells = new Uint8Array(size[0] * size[1] * size[2]);
+  let cursor = 0;
+  for (let i = 0; i < runs.length; i += 2) {
+    const end = cursor + runs[i];
+    cells.fill(runs[i + 1], cursor, end);
+    cursor = end;
+  }
+  if (cursor !== cells.length) throw new Error("\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 \u043E\u0431\u044A\u0451\u043C \u0432\u043E\u043A\u0441\u0435\u043B\u044C\u043D\u043E\u0433\u043E \u043A\u0443\u0437\u043E\u0432\u0430");
+  const chunks = size.map((n) => Math.ceil(n / chunkSize));
+  return { axes, size, chunks, cells };
+}
+var indexOf = (shape, x, y, z) => (y * shape.size[2] + z) * shape.size[0] + x;
+function cellAt(shape, cells, p) {
+  const [x, y, z] = p, [nx, ny, nz] = shape.size;
+  return x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz ? cells[indexOf(shape, x, y, z)] : 0;
+}
+function chunkFaces(shape, cells, key) {
+  const [nx, , nz] = shape.chunks;
+  const start = [key % nx, Math.floor(key / (nx * nz)), Math.floor(key / nx) % nz].map((n) => n * chunkSize);
+  const end = start.map((n, d) => Math.min(n + chunkSize, shape.size[d]));
+  const result = [];
+  const stride = [1, shape.size[0] * shape.size[2], shape.size[0]];
+  for (let d = 0; d < 3; d++) {
+    const [u, v] = axes2[d], width = end[u] - start[u], height = end[v] - start[v];
+    const mask = new Uint8Array(width * height);
+    for (const sign of [-1, 1]) for (let plane = start[d]; plane < end[d]; plane++) {
+      const base = plane * stride[d] + start[u] * stride[u] + start[v] * stride[v];
+      const neighbor = plane + sign < 0 || plane + sign >= shape.size[d] ? 0 : sign * stride[d];
+      for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+        const at = base + i * stride[u] + j * stride[v];
+        mask[j * width + i] = neighbor && cells[at + neighbor] ? 0 : cells[at];
+      }
+      for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+        const material = mask[j * width + i];
+        if (!material) continue;
+        let right = i + 1, bottom = j + 1;
+        while (right < width && mask[j * width + right] === material) right++;
+        rows: while (bottom < height) {
+          for (let k = i; k < right; k++) if (mask[bottom * width + k] !== material) break rows;
+          bottom++;
+        }
+        for (let row = j; row < bottom; row++) mask.fill(0, row * width + i, row * width + right);
+        result.push(d, sign, plane + (sign > 0 ? 1 : 0), start[u] + i, start[v] + j, start[u] + right, start[v] + bottom, material);
+      }
+    }
+  }
+  return result;
+}
+function cellIndex(axis, value) {
+  let a = 0, b = axis.length - 1;
+  while (a + 1 < b) {
+    const mid = a + b >> 1;
+    if (axis[mid] <= value) a = mid;
+    else b = mid;
+  }
+  return a;
+}
+var cellCenter = (axis, i) => (axis[i] + axis[i + 1]) * 0.5;
+var protectedCell = ([x, y, z]) => Math.abs(x) < 0.45 && (y < 0.6 && Math.abs(z) < 0.92 || y < 0.32 && Math.abs(z) < 1.5);
+function describe(shape, cells, x, y, z, index = indexOf(shape, x, y, z)) {
+  const { axes } = shape;
+  return {
+    x,
+    y,
+    z,
+    index,
+    material: cells[index],
+    pos: [cellCenter(axes[0], x), cellCenter(axes[1], y), cellCenter(axes[2], z)],
+    size: Math.max(axes[0][x + 1] - axes[0][x], axes[1][y + 1] - axes[1][y], axes[2][z + 1] - axes[2][z])
+  };
+}
+function dropLoose(body, removed) {
+  const { shape, cells } = body, [nx, ny, nz] = shape.size;
+  const stable = /* @__PURE__ */ new Set();
+  const strikes = removed.length;
+  let budget = 3700;
+  function test(x, y, z) {
+    if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) return;
+    const root = indexOf(shape, x, y, z);
+    if (!cells[root] || stable.has(root)) return;
+    const component = [root], queued = new Set(component);
+    let supported = false;
+    for (let i = 0; i < component.length; i++) {
+      if (--budget <= 0 || component.length > 2400) {
+        supported = true;
+        break;
+      }
+      const id = component[i], a = id % nx, b = Math.floor(id / (nx * nz)), c = Math.floor(id / nx) % nz;
+      if (stable.has(id) || protectedCell([cellCenter(shape.axes[0], a), cellCenter(shape.axes[1], b), cellCenter(shape.axes[2], c)])) {
+        supported = true;
+        break;
+      }
+      for (const [dx, dy, dz] of neighbours) {
+        const u = a + dx, v = b + dy, w = c + dz;
+        if (u < 0 || v < 0 || w < 0 || u >= nx || v >= ny || w >= nz) continue;
+        const next = indexOf(shape, u, v, w);
+        if (!cells[next] || queued.has(next)) continue;
+        component.push(next);
+        queued.add(next);
+      }
+    }
+    for (const id of component) {
+      if (supported) {
+        stable.add(id);
+        continue;
+      }
+      removed.push(describe(shape, cells, id % nx, Math.floor(id / (nx * nz)), Math.floor(id / nx) % nz, id));
+      cells[id] = 0;
+    }
+  }
+  for (let i = 0; i < strikes && budget > 0; i++) {
+    const { x, y, z } = removed[i];
+    for (const [dx, dy, dz] of neighbours) {
+      if (budget <= 0) break;
+      test(x + dx, y + dy, z + dz);
+    }
+  }
+}
+function peelTips(body, removed) {
+  const { shape, cells } = body, [nx, ny, nz] = shape.size;
+  const { axes } = shape;
+  const initial = removed.length;
+  const limit = initial + 500;
+  for (let i = 0; i < removed.length && removed.length < limit; i++) {
+    const cut = removed[i];
+    for (const [dx, dy, dz] of neighbours) {
+      const x = cut.x + dx, y = cut.y + dy, z = cut.z + dz;
+      if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) continue;
+      const index = indexOf(shape, x, y, z);
+      if (!cells[index]) continue;
+      const row = nx * nz;
+      const connected = Number(x > 0 && cells[index - 1] > 0) + Number(x + 1 < nx && cells[index + 1] > 0) + Number(y > 0 && cells[index - row] > 0) + Number(y + 1 < ny && cells[index + row] > 0) + Number(z > 0 && cells[index - nx] > 0) + Number(z + 1 < nz && cells[index + nx] > 0);
+      if (connected > 1 || protectedCell([cellCenter(axes[0], x), cellCenter(axes[1], y), cellCenter(axes[2], z)])) continue;
+      removed.push(describe(shape, cells, x, y, z, index));
+      cells[index] = 0;
+    }
+  }
+}
+function carve(body, point, normal, strength, scrape) {
+  const { shape } = body, { axes, size } = shape;
+  const cells = body.cells ?? shape.cells;
+  const center = (d, i) => cellCenter(axes[d], i);
+  const face = Math.abs(normal[0]) > Math.abs(normal[2]) ? 0 : 2;
+  const sign = normal[face] >= 0 ? -1 : 1;
+  const [u, v] = axes2[face];
+  let impact, best = Infinity;
+  const out = [0, 0, 0];
+  for (let j = cellIndex(axes[v], point[v] - 0.38); j <= cellIndex(axes[v], point[v] + 0.38); j++) {
+    for (let i = cellIndex(axes[u], point[u] - 0.38); i <= cellIndex(axes[u], point[u] + 0.38); i++) {
+      out[u] = i;
+      out[v] = j;
+      for (let k = sign > 0 ? size[face] - 1 : 0; k >= 0 && k < size[face]; k -= sign) {
+        out[face] = k;
+        if (!cellAt(shape, cells, out)) continue;
+        const hit = out.map((n, d) => center(d, n));
+        const depth2 = Math.abs(hit[face] - point[face]);
+        if (depth2 > 0.83) break;
+        const score = (hit[u] - point[u]) ** 2 + (hit[v] - point[v]) ** 2 + depth2 ** 2 * 0.27;
+        if (score < best) {
+          best = score;
+          impact = hit;
+        }
+        break;
+      }
+    }
+  }
+  if (!impact) return [];
+  const depth = scrape ? 0.035 + strength * 0.035 : 0.052 + strength * 0.33;
+  const radius = face === 0 ? [depth, 0.095 + strength * 0.24, 0.145 + strength * 0.33] : [0.15 + strength * 0.37, 0.102 + strength * 0.25, depth];
+  const fine = axes[0][1] - axes[0][0];
+  const step = scrape || strength < 0.2 ? 1 : Math.max(2, Math.round((strength > 0.52 ? 0.097 : 0.054) / fine));
+  const lo = impact.map((x, d) => Math.floor(cellIndex(axes[d], x - radius[d]) / step) * step);
+  const hi = impact.map((x, d) => cellIndex(axes[d], x + radius[d]));
+  const removed = [];
+  for (let by = lo[1]; by <= hi[1]; by += step) for (let bz = lo[2]; bz <= hi[2]; bz += step) for (let bx = lo[0]; bx <= hi[0]; bx += step) {
+    const start = [bx, by, bz];
+    const end = start.map((n, d) => Math.min(n + step, size[d]));
+    const scale = start.map((n, d) => (((axes[d][n] + axes[d][end[d]]) * 0.5 - impact[d]) / radius[d]) ** 2);
+    const distance = scale[0] + scale[1] + scale[2];
+    if (distance > 1.02 + 0.25 * Math.max(...scale)) continue;
+    for (let y = by; y < end[1]; y++) for (let z = bz; z < end[2]; z++) for (let x = bx; x < end[0]; x++) {
+      const index = indexOf(shape, x, y, z);
+      if (!cells[index] || protectedCell([center(0, x), center(1, y), center(2, z)])) continue;
+      removed.push(describe(shape, cells, x, y, z, index));
+    }
+  }
+  if (!removed.length) return [];
+  body.cells ??= cells.slice();
+  for (const { index } of removed) body.cells[index] = 0;
+  if (!scrape && strength > 0.42) {
+    peelTips(body, removed);
+    dropLoose(body, removed);
+  }
+  const [cx, , cz] = shape.chunks;
+  for (const { x, y, z } of removed) {
+    for (const [dx, dy, dz] of dirtyNeighbours) {
+      const a = x + dx, b = y + dy, c = z + dz;
+      if (a < 0 || b < 0 || c < 0 || a >= size[0] || b >= size[1] || c >= size[2]) continue;
+      body.dirty.add(Math.floor(a / chunkSize) + cx * (Math.floor(c / chunkSize) + cz * Math.floor(b / chunkSize)));
+    }
+  }
+  return removed;
+}
+function packChunk(faces, axes, palette, index) {
+  let opaque = 0, glass = 0;
+  for (let j = 7; j < faces.length; j += 8) {
+    const style = palette[faces[j]][1];
+    if (style === 3 || style === 16) glass += 84;
+    else opaque += 84;
+  }
+  const data = new Float32Array(opaque + glass);
+  let plainAt = 0, glassAt = opaque;
+  const p = [0, 0, 0];
+  for (let j = 0; j < faces.length; j += 8) {
+    const d = faces[j], sign = faces[j + 1], plane = faces[j + 2], [u, v] = axes2[d];
+    const [color, style] = palette[faces[j + 7]];
+    const transparent = style === 3 || style === 16;
+    let at = transparent ? glassAt : plainAt;
+    const r = (color >>> 16) / 255, g = (color >>> 8 & 255) / 255, b = (color & 255) / 255;
+    const order = sign > 0 ? [0, 1, 2, 0, 2, 3] : [0, 3, 2, 0, 2, 1];
+    const a0 = axes[u][faces[j + 3]], b0 = axes[v][faces[j + 4]];
+    const a1 = axes[u][faces[j + 5]], b1 = axes[v][faces[j + 6]];
+    p[d] = axes[d][plane];
+    for (const n of order) {
+      p[u] = n === 1 || n === 2 ? a1 : a0;
+      p[v] = n >= 2 ? b1 : b0;
+      data[at] = p[0];
+      data[at + 1] = p[1];
+      data[at + 2] = p[2];
+      data[at + 3] = d === 0 ? sign : 0;
+      data[at + 4] = d === 1 ? sign : 0;
+      data[at + 5] = d === 2 ? sign : 0;
+      data[at + 6] = r;
+      data[at + 7] = g;
+      data[at + 8] = b;
+      data[at + 9] = style;
+      data[at + 12] = 1;
+      data[at + 13] = index + 1;
+      at += 14;
+    }
+    if (transparent) glassAt = at;
+    else plainAt = at;
+  }
+  return { data, opaque };
+}
+function assemble(chunks) {
+  let total = 0, opaque = 0;
+  for (const chunk of chunks) {
+    total += chunk.data.length;
+    opaque += chunk.opaque;
+  }
+  const data = new Float32Array(total);
+  let front = 0, back = opaque;
+  for (const chunk of chunks) {
+    data.set(chunk.data.subarray(0, chunk.opaque), front);
+    data.set(chunk.data.subarray(chunk.opaque), back);
+    front += chunk.opaque;
+    back += chunk.data.length - chunk.opaque;
+  }
+  return { data, ranges: [opaque / 14, 0, 0, (total - opaque) / 14] };
+}
+function trimMounts(shape, vertices) {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < vertices.length; i += 7) for (let d2 = 0; d2 < 3; d2++) {
+    low[d2] = Math.min(low[d2], vertices[i + d2]);
+    high[d2] = Math.max(high[d2], vertices[i + d2]);
+  }
+  const d = high[0] - low[0] < high[2] - low[2] ? 0 : 2;
+  const du = d === 0 ? 2 : 0;
+  const side = Math.sign((low[d] + high[d]) * 0.5) || 1;
+  const at = side > 0 ? high[d] + 0.025 : low[d] - 0.025;
+  const near = cellIndex(shape.axes[d], at), far = cellIndex(shape.axes[d], at - side * 0.66);
+  const mounts = /* @__PURE__ */ new Set(), p = [0, 0, 0];
+  for (const a of [0.08, 0.25, 0.5, 0.75, 0.92]) for (const b of [0.1, 0.36, 0.64, 0.9]) {
+    p[du] = cellIndex(shape.axes[du], low[du] + a * (high[du] - low[du]));
+    p[1] = cellIndex(shape.axes[1], low[1] + b * (high[1] - low[1]));
+    for (let i = near; side * (i - far) >= 0; i -= side) {
+      p[d] = i;
+      if (!cellAt(shape, shape.cells, p)) continue;
+      mounts.add(indexOf(shape, ...p));
+      break;
+    }
+  }
+  return [...mounts];
+}
+function packTrim(vertices, palette, index) {
+  let opaque = 0;
+  for (let i = 6; i < vertices.length; i += 7) {
+    const style = palette[vertices[i]][1];
+    if (style !== 3 && style !== 16) opaque += 14;
+  }
+  const data = new Float32Array(vertices.length * 2);
+  let front = 0, back = opaque;
+  for (let i = 0; i < vertices.length; i += 7) {
+    const [color, style] = palette[vertices[i + 6]];
+    const glass = style === 3 || style === 16;
+    const at = glass ? back : front;
+    for (let j = 0; j < 6; j++) data[at + j] = vertices[i + j];
+    data[at + 6] = (color >>> 16) / 255;
+    data[at + 7] = (color >>> 8 & 255) / 255;
+    data[at + 8] = (color & 255) / 255;
+    data[at + 9] = style;
+    data[at + 12] = 1;
+    data[at + 13] = index + 1;
+    if (glass) back += 14;
+    else front += 14;
+  }
+  return { data, opaque };
+}
+function bodyMesh(body) {
+  const trim = body.trim.filter((part) => !body.cells || !part.mounts.length || part.mounts.filter((index) => body.cells[index]).length >= part.mounts.length * 0.45);
+  return assemble(body.chunks.concat(trim.map((part) => part.geometry)));
+}
+function createVoxelDamage(shells, cars, upload) {
+  const shapes = shells.map((encoded) => {
+    const shape = shapeFrom(encoded);
+    const count = shape.chunks.reduce((a, b) => a * b, 1);
+    shape.faces = Array.from({ length: count }, (_, key) => chunkFaces(shape, shape.cells, key));
+    shape.trim = (encoded.trim ?? []).filter((vertices) => vertices.length).map((vertices) => ({ vertices, mounts: trimMounts(shape, vertices) }));
+    return shape;
+  });
+  const bodies = cars.map(({ shape: index, palette }, car) => {
+    const shape = shapes[index];
+    const stock = shape.faces.map((faces) => packChunk(faces, shape.axes, palette, car));
+    const trim = shape.trim.map(({ vertices, mounts }) => ({ geometry: packTrim(vertices, palette, car), mounts }));
+    return { shape, palette, stock, trim, chunks: stock.slice(), cells: null, dirty: /* @__PURE__ */ new Set() };
+  });
+  bodies.forEach((body, i) => upload(i, bodyMesh(body)));
+  return {
+    strike(index, point, normal, strength, scrape = false) {
+      return carve(bodies[index], point, normal, strength, scrape);
+    },
+    fragments(index, limit) {
+      const body = bodies[index], { shape } = body;
+      const cells = body.cells ?? shape.cells;
+      const [nx, , nz] = shape.size, result = [];
+      let seen = 0;
+      for (let i = 0; i < cells.length; i += 19) {
+        if (!cells[i]) continue;
+        const slot = seen++ < limit ? seen - 1 : Math.floor(Math.random() * seen);
+        if (slot >= limit) continue;
+        result[slot] = describe(shape, cells, i % nx, Math.floor(i / (nx * nz)), Math.floor(i / nx) % nz, i);
+      }
+      return result;
+    },
+    flush() {
+      bodies.forEach((body, i) => {
+        if (!body.dirty.size) return;
+        for (const key of body.dirty) {
+          const faces = chunkFaces(body.shape, body.cells, key);
+          body.chunks[key] = packChunk(faces, body.shape.axes, body.palette, i);
+        }
+        body.dirty.clear();
+        upload(i, bodyMesh(body));
+      });
+    },
+    reset(index) {
+      bodies.forEach((body, i) => {
+        if (!body.cells || index !== void 0 && i !== index) return;
+        body.cells = null;
+        body.chunks = body.stock.slice();
+        body.dirty.clear();
+        upload(i, bodyMesh(body));
+      });
+    }
+  };
+}
+
+// ../ink-studio-super-lab/scene-kit/scenes/coastal-race/viewer-gpu.mjs
 var raceFar = "1200.0";
 var raceNear = ".12";
 var carSlots = 15;
@@ -282,14 +880,14 @@ fn skyRadiance(ray: vec3f) -> vec3f {
       let sparkle=variation(cell);
       let starEdge=length(fract(dome)-vec2f(.5));
       let stars=step(.975,sparkle)*(1-smoothstep(.04,.17,starEdge))*smoothstep(.045,.22,altitude);
-      let moon=normalize(vec3f(.20,.155,-.955));
+      let moon=normalize(vec3f(.20,.155,.955));
       let disk=smoothstep(.99932,.99958,dot(ray,moon));
       let shade=smoothstep(.99928,.99963,dot(ray,normalize(moon+vec3f(.012,.006,-.005))));
       let lunar=pow(max(0,dot(ray,moon)),325.0)*.065+disk*(.68+shade*.82);
       let clock=view.fillLight.w-floor(view.fillLight.w/53)*53;
       let phase=clamp((clock-19)/1.7,0,1);
-      let streakTarget=normalize(vec3f(.23+phase*.38,.31-phase*.10,-.94));
-      let ribbon=normalize(vec3f(.35,-.10,.06));
+      let streakTarget=normalize(vec3f(.23+phase*.38,.31-phase*.10,.94));
+      let ribbon=normalize(vec3f(.35,-.10,-.06));
       let streak=ray-streakTarget;
       let trail=clamp(-dot(streak,ribbon),0,.095);
       let comet=(1-smoothstep(.0007,.0031,length(streak+ribbon*trail)))*
@@ -358,7 +956,9 @@ fn project(point: vec3f, normal: vec3f, paint: vec4f) -> Surface {
     var result=project(moved.point,moved.normal,vertex.paint);
     let index=abs(vertex.axle.w);
     let original=view.cars[u32(index)-1u].original;
-    result.carCode=select(-index,index,turnY(vertex.point-original.xyz,-original.w).x>=0);
+    let side=select(turnY(vertex.point-original.xyz,-original.w).x,vertex.point.x,
+      vertex.axle.w>0 && vertex.axle.z==1);
+    result.carCode=select(-index,index,side>=0);
     return result;
   }
   if (vertex.axle.w==0 || view.vertical.w>.5) {
@@ -452,6 +1052,10 @@ fn moveCar(vertex: Vertex) -> Vertex {
   let turn=car.current.w-heading;
   var point=vertex.point;
   var normal=vertex.normal;
+  if(vertex.axle.w>0 && vertex.axle.z==1){
+    point=original+turnY(point,heading);
+    normal=turnY(normal,heading);
+  }
   if(vertex.axle.w<0) {
     let axle=vec3f(cos(heading),0,-sin(heading));
     let forward=turnY(vertex.axle.xyz-original,-heading).z<0;
@@ -484,8 +1088,21 @@ fn moveCar(vertex: Vertex) -> Vertex {
   if(appearance.y==3){ aspect=vec3f(.39,.40,1.8+appearance.z*1.8); }
   if(appearance.y==4){ aspect=vec3f(.54,.058,appearance.z); }
   if(appearance.y==6){ aspect=vec3f(.84,.58,1.34+appearance.z*.32); }
+  if(appearance.y==8 || appearance.y==10){ aspect=vec3f(1,.73,1); }
+  if(appearance.y==9){ aspect=vec3f(.72,.70,3.3); }
+  if(appearance.y==11){ aspect=vec3f(1,.27,1); }
+  if(appearance.y==13){ aspect=vec3f(1,.26,1.03); }
+  if(appearance.y==14){ aspect=vec3f(.88,.71,2.05); }
+  if(appearance.y==15){ aspect=vec3f(1,.88,1.12); }
+  if(appearance.y==7){
+    let axis=normalize(vec3f(1,.45,.31));
+    let turn=appearance.w*.82;
+    let local=turnY(rotateAxle(corners[indices[index]],axis,turn),appearance.w);
+    let normal=turnY(rotateAxle(normals[index/6],axis,turn),appearance.w);
+    return project(puff.xyz+local*puff.w,normal,vec4f(appearance.xyz,22));
+  }
   let local=turnY(corners[indices[index]]*aspect,appearance.w);
-  return project(puff.xyz+local*puff.w,normals[index/6],vec4f(appearance.xyz,22));
+  return project(puff.xyz+local*puff.w,turnY(normals[index/6],appearance.w),vec4f(appearance.xyz,22));
 }
 
 fn patchTone(point: vec2f, footprint: vec2f) -> f32 {
@@ -520,6 +1137,26 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
       let steam=mix(vec3f(.44,.55,.67),vec3f(.73,.81,.89),sun);
       return vec4f(linear(steam)*select(1.0,.28,view.night.x>.5)+vec3f(.012,.031,.074),input.paint.x);
     }
+    if(input.paint.y==7){
+      let packed=u32(input.paint.z);
+      let body=vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
+      let daylight=.35+sun*.65;
+      let light=select(vec3f(daylight),vec3f(.28,.32,.42)*(.81+max(0,n.y)*.40),view.night.x>.5);
+      return vec4f(linear(body)*light+vec3f(.012,.014,.019),input.paint.x);
+    }
+    if(input.paint.y==12){
+      return vec4f(mix(vec3f(2.5,.57,.09),vec3f(3.2,2.4,1.3),input.paint.z),input.paint.x);
+    }
+    if(input.paint.y==15){
+      return vec4f(mix(vec3f(.026,.031,.036),vec3f(.106,.103,.10),sun),input.paint.x);
+    }
+    if(input.paint.y>=8){
+      let packed=u32(input.paint.z);
+      let body=vec3f(f32(packed>>16u),f32((packed>>8u)&255u),f32(packed&255u))/255.0;
+      if(input.paint.y==16){ return vec4f(linear(body)*(1.65+sun*.46),input.paint.x); }
+      let light=select(.47+sun*.53,select(.48,.90,input.paint.y==10),view.night.x>.5);
+      return vec4f(linear(body)*light,input.paint.x);
+    }
     return vec4f(linear(mix(vec3f(.57,.61,.65),vec3f(.83,.80,.74),sun)),input.paint.x);
   }
   let ground=input.point.xz;
@@ -540,6 +1177,7 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
   }
   let lateral=ground.x-bend;
   var pigment=input.paint.rgb;
+  let carId=u32(abs(input.carCode));
   if (style==1) {
     let aggregate=patchTone(ground*vec2f(5.5,6.8),footprint*vec2f(5.5,6.8));
     let roadBed=patchTone(vec2f(lateral,-ground.y)*vec2f(1.36,.54),footprint*vec2f(1.36,.54));
@@ -562,7 +1200,6 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
   var radiance=vec3f(0);
   var alpha=1.0;
   var drive=vec4f(0);
-  let carId=u32(abs(input.carCode));
   if(carId>0) { drive=view.cars[carId-1u].drive; }
   let lampsOn=carId!=1u || view.race.w>.5;
   if(view.race.x>.5 && view.night.x>.5 && input.distance<106 &&
@@ -570,6 +1207,7 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
     for(var i=0u;i<${carSlots}u;i++){
       let running=select(0.0,1.0,i!=0u || view.race.w>.5);
       let car=view.cars[i].current;
+      if(car.y< -10.0){ continue; }
       let delta=input.point-car.xyz;
       if(dot(delta.xz,delta.xz)>1900.0){ continue; }
       let local=turnY(delta,-car.w);
@@ -597,6 +1235,7 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
     for(var i=0u;i<4u;i++){
       if(i==0u && view.race.w<.5){ continue; }
       let car=view.cars[i].current;
+      if(car.y< -10.0){ continue; }
       let local=turnY(input.point-car.xyz,-car.w);
       let ahead=-local.z-2.04;
       let beam=1-smoothstep(.14,.67,abs(abs(local.x)-.70)/max(.55,ahead*.42));
@@ -745,7 +1384,7 @@ fn curveCap(value: f32, maximum: f32) -> f32 {
       }
       if(style==6){
         let cloudNight=linear(mix(vec3f(.20,.26,.40),vec3f(.38,.46,.60),max(0,n.y)))*
-          (.70+max(0,dot(n,normalize(vec3f(.29,.215,-.955))))*.30);
+          (.70+max(0,dot(n,normalize(vec3f(.20,.155,.955))))*.30);
         return vec4f(mix(cloudNight,skyRadiance(-facing),smoothstep(28,375,distance)*.73),alpha);
       }
       var pools=0.0;
@@ -864,12 +1503,18 @@ var length = (v) => Math.hypot(...v);
 var unit = (v) => v.map((x) => x / length(v));
 var cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a];
 var puffsPerPipe = 6;
-function fillExhaust(pipes, time, eye, instances, raceCars, cars, effects) {
+function fillExhaust(pipes, time, eye, instances, raceCars, cars, effects, combat, yaw, fireworks) {
   const puffs = [];
+  const push = (values) => {
+    const depth = (values[0] - eye[0]) ** 2 + (values[1] - eye[1]) ** 2 + (values[2] - eye[2]) ** 2;
+    puffs.push({ depth, values });
+  };
+  for (const [x, y, z, size, alpha, color] of fireworks) push([x, y, z, size, alpha, 16, color, 0]);
   const cycle = 1.28;
   for (let i = 0; i < pipes.length; i++) {
     let { origin: [x, y, z], direction: [dx, dz] } = pipes[i];
     const car = cars?.[Math.floor(i / 4)];
+    if (car?.dead) continue;
     if (car) {
       const original = raceCars[Math.floor(i / 4)];
       const a = car.yaw - original.yaw, c = Math.cos(a), s = Math.sin(a);
@@ -907,10 +1552,10 @@ function fillExhaust(pipes, time, eye, instances, raceCars, cars, effects) {
   }
   for (const p of effects ?? []) {
     const age = p.age / p.life;
-    const ball = p.kind === 2 || p.kind === 5;
+    const ball = p.kind === 2 || p.kind === 5 || p.kind === 15;
     const depth = (p.x - eye[0]) ** 2 + (p.y - eye[1]) ** 2 + (p.z - eye[2]) ** 2;
     const jet = p.kind === 6;
-    const opacity = jet ? 0.32 * Math.min(1, age * 11) * (1 - age) ** 1.55 : (p.kind === 4 ? 0.31 : ball ? 0.57 : 0.95) * (1 - age) ** (ball ? 1.45 : 0.85);
+    const opacity = p.kind === 7 ? Math.min(1, 5 * (1 - age)) : jet ? 0.32 * Math.min(1, age * 11) * (1 - age) ** 1.55 : (p.kind === 4 ? 0.31 : ball ? 0.57 : 0.95) * (1 - age) ** (ball ? 1.45 : 0.85);
     puffs.push({ depth, values: [
       p.x,
       p.y,
@@ -922,9 +1567,118 @@ function fillExhaust(pipes, time, eye, instances, raceCars, cars, effects) {
       p.yaw
     ] });
   }
+  if (combat) {
+    for (const car of cars) {
+      if (car.dead || Math.hypot(car.x - eye[0], car.z - eye[2]) > 74) continue;
+      const c = Math.cos(car.yaw), s = Math.sin(car.yaw);
+      const part = (x, y, z, size, kind, color) => push([car.x + x * c + z * s, y, car.z + z * c - x * s, size, 1, kind, color, car.yaw]);
+      if (!car.civilian) {
+        const x = car.width * 0.26, z = -car.length * 0.33;
+        if (car.equipped?.gun) {
+          part(-x, 0.88, z + 0.13, 0.175, 13, 3423045);
+          part(-x, 1.01, z + 0.03, 0.14, 14, 5331815);
+          part(-x - 0.155, 0.95, z + 0.22, 0.096, 14, 9139529);
+          for (const offset of [-0.055, 0.055]) {
+            part(-x + offset, 1.04, z - 0.29, 0.054, 9, 3357251);
+            part(-x + offset, 1.04, z - 0.435, 0.052, 8, 9083043);
+            part(-x + offset, 1.04, z - 0.485, 0.025, 8, 2106412);
+          }
+        }
+        if (car.equipped?.rocket) {
+          part(x, 0.9, z + 0.11, 0.22, 13, 3686474);
+          part(x, 1.06, z - 0.02, 0.21, 14, 5857887);
+          part(x, 1.068, z - 0.37, 0.222, 8, 12616269);
+          part(x, 1.068, z - 0.52, 0.153, 8, 2303794);
+          part(x, 1.068, z - 0.62, 0.079, 8, 14309182);
+        }
+        if (car.equipped?.mine) for (const offset of [-0.3, 0, 0.3]) {
+          part(offset, 0.57, car.length * 0.48, 0.155, 13, 4739938);
+          part(offset, 0.55, car.length * 0.53, 0.073, 10, 12880713);
+        }
+      }
+      if (car === cars[0] || car.health === car.maxHealth || Math.hypot(car.x - eye[0], car.z - eye[2]) > 34) continue;
+      for (let i = 0; i < 6; i++) {
+        const u = (i - 2.5) * 0.2;
+        push([
+          car.x + Math.cos(yaw) * u,
+          1.97,
+          car.z - Math.sin(yaw) * u,
+          0.095,
+          1,
+          11,
+          (i + 0.3) / 6 < car.health / car.maxHealth ? 7661212 : 3423046,
+          yaw
+        ]);
+      }
+    }
+    for (const shot of combat.shots) {
+      const angle = Math.atan2(shot.nx, shot.nz);
+      if (shot.kind === "mine") {
+        const half = shot.halfWidth;
+        const beacon = !shot.armed ? 16762737 : Math.sin(shot.age * 15) > -0.25 ? 16734263 : 9189426;
+        for (let lane = 0; lane < 7; lane++) {
+          const offset = (lane - 3) * half * 2 / 7;
+          const x = shot.x + shot.nz * offset, z = shot.z - shot.nx * offset;
+          push([x, 0.055, z, half / 7, 1, 13, lane % 2 ? 4936542 : 3160129, angle]);
+          push([x, 0.13, z, 0.083, 1, 8, lane % 2 ? 12291145 : 9937320, angle]);
+          if (lane === 0 || lane === 3 || lane === 6) push([x, 0.213, z, 0.051, 1, 10, beacon, angle]);
+        }
+      } else if (shot.kind === "rocket") {
+        const part = (distance, y, size, kind, color, alpha = 1) => push([shot.x + shot.nx * distance, y, shot.z + shot.nz * distance, size, alpha, kind, color, angle]);
+        part(0, 1.06, 0.14, 14, 16049095);
+        part(0.29, 1.06, 0.117, 8, 15096120);
+        part(0.41, 1.06, 0.077, 8, 16745296);
+        part(-0.24, 1.06, 0.17, 8, 10767924);
+        for (let i = 0; i < 4; i++) part(-0.36 - i * 0.16, 1.06, 0.15 - i * 0.022, 12, 0.95 - i * 0.22, 0.98 - i * 0.18);
+      } else {
+        push([shot.x, 0.97, shot.z, 0.07, 0.95, 9, 16768133, angle]);
+      }
+    }
+    for (const item of combat.drops) {
+      const size = item.weapon ? 1 : 0.79, angle = item.age * 1.55;
+      const base = 0.31 + Math.sin(item.age * 3.5) * 0.065;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const color = {
+        gun: 16760129,
+        rocket: 16344403,
+        mine: 12753641,
+        repair: 6739048,
+        ammo: 14655819,
+        nitro: 5038575
+      }[item.kind];
+      const ivory = 16771500;
+      const cube = (u, y, v, r, kind, paint) => push([item.x + (u * cos + v * sin) * size, base + y * size, item.z + (v * cos - u * sin) * size, r * size, 1, kind, paint, angle]);
+      push([item.x, 0.022, item.z, 0.51 * size, 0.48, 11, color, angle]);
+      cube(0, 0, 0, 0.36, 13, 1978422);
+      cube(0, 0.14, 0, 0.374, 13, ivory);
+      cube(0, 0.24, 0, 0.382, 13, 3294025);
+      cube(0, 0.35, 0, 0.34, 13, color);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) {
+        cube(a * 0.29, 0.08, b * 0.29, 0.086, 8, color);
+        cube(a * 0.29, 0.25, b * 0.29, 0.086, 8, color);
+      }
+      if (item.kind === "gun") {
+        for (const u of [-0.125, 0.125]) cube(u, 0.47, 0, 0.113, 14, color);
+      } else if (item.kind === "ammo" || item.kind === "mine") {
+        for (const u of [-0.19, 0, 0.19]) {
+          cube(u, 0.45, 0, 0.082, 8, color);
+          cube(u, 0.55, 0, 0.072, 8, item.kind === "ammo" ? ivory : color);
+          if (item.kind === "mine") cube(u, 0.63, 0, 0.043, 8, ivory);
+        }
+      } else {
+        const glyph = {
+          rocket: [[0, -2], [-1, -1], [0, -1], [1, -1], [0, 0], [0, 1]],
+          repair: [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]],
+          nitro: [[0, -2], [0, -1], [-1, 0], [0, 0], [1, 0], [0, 1], [-1, 2]]
+        }[item.kind];
+        for (const [a, b] of glyph) cube(a * 0.105, 0.462, b * 0.105, 0.062, 10, ivory);
+      }
+    }
+  }
   puffs.sort((a, b) => b.depth - a.depth);
-  puffs.forEach(({ values }, i) => instances.set(values, i * 8));
-  return puffs.length;
+  const count = Math.min(puffs.length, instances.length / 8);
+  for (let i = 0; i < count; i++) instances.set(puffs[i].values, i * 8);
+  return count;
 }
 async function createSceneRenderer(device2, bytes, { width, height, format, studio: studio2 = false, race = false }) {
   const headerSize = 24;
@@ -950,7 +1704,7 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
   const data = new Float32Array(nightOffset + 4 + lampSlots * 4);
   const uniform = device2.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const effectUniform = device2.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const effects = race ? createRaceEffects(carSlots) : null;
+  let effects, voxelDamage;
   const hdrFormat = "rgba16float";
   const hdrColor = device2.createTexture({
     size: [width, height],
@@ -1036,7 +1790,23 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
   function depthAttachment(view, depthClearValue = 1) {
     return { view, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue };
   }
-  function draw2(target, camera2, time = 0, cars, { blur = true, headlights = true, night = false } = {}) {
+  function draw2(target, camera2, time = 0, cars, { blur = true, headlights = true, night = false, combat, fireworks = [] } = {}) {
+    if (race && !voxelDamage) {
+      voxelDamage = createVoxelDamage(camera2.voxelShells, camera2.raceCars, (index, { data: data2, ranges }) => {
+        const key = "car-shell-" + index;
+        let entry = chunks.get(key);
+        if (!entry || entry.capacity < data2.byteLength) {
+          entry?.vertices.destroy();
+          const capacity = Math.max(56, Math.ceil(data2.byteLength * 1.2 / 56) * 56);
+          const vertices = device2.createBuffer({ size: capacity, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+          entry = { vertices, capacity, ranges };
+          chunks.set(key, entry);
+        }
+        entry.ranges = ranges;
+        if (data2.byteLength) device2.queue.writeBuffer(entry.vertices, 0, data2);
+      });
+      effects = createRaceEffects(carSlots, voxelDamage);
+    }
     if (!shadowsReady) {
       const sun = unit(camera2.keyDirection);
       const fill = unit(camera2.fillDirection);
@@ -1063,6 +1833,8 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
         near.forEach(({ point }, i) => data.set([...point, 1], nightOffset + 4 + i * 4));
       }
       data.set([1, player.x - Math.sin(player.yaw) * 22, player.z - Math.cos(player.yaw) * 22, Number(headlights)], 32);
+      effects.update(time, camera2, cars, combat);
+      voxelDamage.flush();
       cars.forEach((car, i) => {
         const { origin, yaw } = camera2.raceCars[i];
         const braking = car.reverse ? -1 : car.braking ?? 0;
@@ -1070,7 +1842,7 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
           ...origin,
           yaw,
           car.x,
-          origin[1],
+          car.dead ? -100 : origin[1],
           car.z,
           car.yaw,
           car.wheel,
@@ -1083,17 +1855,16 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
           0
         ], 36 + i * 16);
       });
-      effects.update(time, camera2, cars);
       device2.queue.writeBuffer(effectUniform, 0, new Float32Array(effects.post(time, blur)));
     }
     device2.queue.writeBuffer(uniform, 0, data);
     let smoke = 0;
     if (!studio2 && camera2.exhaust?.length) {
       if (!smokeBuffer) {
-        smokeData = new Float32Array((camera2.exhaust.length * (puffsPerPipe + (race ? 4 : 0)) + (effects?.capacity ?? 0)) * 8);
+        smokeData = new Float32Array((camera2.exhaust.length * (puffsPerPipe + (race ? 4 : 0)) + (effects?.capacity ?? 0) + (race ? 320 : 0)) * 8);
         smokeBuffer = device2.createBuffer({ size: smokeData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
       }
-      smoke = fillExhaust(camera2.exhaust, time, eye, smokeData, camera2.raceCars, cars, effects?.particles);
+      smoke = fillExhaust(camera2.exhaust, time, eye, smokeData, camera2.raceCars, cars, effects?.particles, combat, camera2.yaw, fireworks);
       device2.queue.writeBuffer(smokeBuffer, 0, smokeData, 0, smoke * 8);
     }
     const encoder = device2.createCommandEncoder();
@@ -1145,10 +1916,13 @@ async function createSceneRenderer(device2, bytes, { width, height, format, stud
     resolve.end();
     device2.queue.submit([encoder.finish()]);
   }
-  return { draw: draw2, addSection, removeSection, resetRaceEffects: () => effects?.reset() };
+  return { draw: draw2, addSection, removeSection, resetRaceEffects() {
+    effects?.reset();
+    voxelDamage?.reset();
+  } };
 }
 
-// <stdin>
+// ../ink-studio-super-lab/scene-kit/scenes/coastal-race/viewer-worker.mjs
 var renderer;
 var canvas;
 var camera;
@@ -1190,7 +1964,7 @@ async function initialize(message) {
   device = await adapter.requestDevice();
   device.addEventListener("uncapturederror", (event) => self.postMessage({ error: event.error.message }));
   device.lost.then(({ message: message2 }) => self.postMessage({ error: message2 || "\u0421\u043E\u0435\u0434\u0438\u043D\u0435\u043D\u0438\u0435 \u0441 GPU \u043F\u0440\u0435\u0440\u0432\u0430\u043D\u043E" }));
-  const response = await fetch(message.studio ? "./car.bin.gz" : "./scene.bin.gz", { signal: AbortSignal.timeout(12e3) });
+  const response = await pagesFetch(message.studio ? "/car.bin" : "/scene.bin", { signal: AbortSignal.timeout(12e3) });
   if (!response.ok) throw new Error("\u0413\u0435\u043E\u043C\u0435\u0442\u0440\u0438\u044F \u0441\u0446\u0435\u043D\u044B \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430");
   const format = navigator.gpu.getPreferredCanvasFormat();
   canvas = message.canvas.getContext("webgpu");
@@ -1198,7 +1972,7 @@ async function initialize(message) {
   canvas.configure({ device, format, alphaMode: "opaque" });
   camera = message.camera;
   studio = message.studio;
-  renderer = await createSceneRenderer(device, await readGeometry(response), {
+  renderer = await createSceneRenderer(device, await response.arrayBuffer(), {
     width: message.canvas.width,
     height: message.canvas.height,
     format,
@@ -1220,8 +1994,3 @@ self.onmessage = ({ data }) => {
     schedule();
   }
 };
-async function readGeometry(response) {
-  if (!response.ok || !response.body) throw new Error("\u0413\u0435\u043E\u043C\u0435\u0442\u0440\u0438\u044F \u0441\u0446\u0435\u043D\u044B \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430");
-  const bytes = response.body.pipeThrough(new DecompressionStream("gzip"));
-  return new Response(bytes).arrayBuffer();
-}

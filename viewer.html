@@ -9,8 +9,8 @@
   body { margin:0;background:#16222c;color:#f8f1e4;font:16px system-ui,sans-serif }
   main { width:min(1920px,calc(100% - 24px));margin:14px auto }
   h1 { font-size:1.25rem;margin:0 0 12px }
-  .stage { position:relative;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:#57c2f7 url('./still.png') center/cover }
-  [data-mode=car] .stage { background:#343638 url('./car-still.png') center/cover }
+  .stage { position:relative;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:#57c2f7 url('./still.png?v=bad52daebffa') center/cover }
+  [data-mode=car] .stage { background:#343638 url('./car-still.png?v=bad52daebffa') center/cover }
   [data-mode=race] [data-car-controls], [data-mode=car] [data-track-front] { display:none }
   canvas { display:block;width:100%;height:100%;visibility:hidden;touch-action:none;cursor:grab }
   canvas[data-ready] { visibility:visible }
@@ -25,7 +25,7 @@
 </head>
 <body data-mode="race">
 <main>
-  <h1>Гонки на побережье</h1><p><a style="color:inherit" href="./">Вернуться к гонке</a></p>
+  <h1>Гонки на побережье</h1>
   <div class="stage">
     <canvas width="1200" height="675" tabindex="0" aria-label="Воксельная сцена"></canvas>
     <button class="fullscreen" type="button" aria-pressed="false" title="Полный экран (F)">Полный экран</button>
@@ -112,12 +112,12 @@
   }
   async function start(){
     if(!navigator.gpu||!canvas.transferControlToOffscreen)throw new Error('WebGPU недоступен в этом браузере');
-    const response=await fetch(studio?'./car-camera.json':'./camera.json',{signal:AbortSignal.timeout(5000)});
+    const response=await fetch(studio?'./car-camera.json?v=bad52daebffa':'./camera.json?v=bad52daebffa',{signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error('Камера недоступна');
     initial=await response.json();
     camera={...initial};
     const offscreen=canvas.transferControlToOffscreen();
-    worker=new Worker('./viewer-worker.mjs',{type:'module'});
+    worker=new Worker('./viewer-worker.mjs?v=bad52daebffa',{type:'module'});
     worker.onerror=()=>fail('Не удалось запустить рендер сцены');
     worker.onmessage=({data})=>{
       if(data.error){fail(data.error);return;}
@@ -164,5 +164,3 @@
 </script>
 </body>
 </html>
-
-
