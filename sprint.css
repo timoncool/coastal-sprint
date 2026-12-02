@@ -9,7 +9,7 @@
 body { margin:0; min-height:100vh; }
 body::before {
   position:fixed; z-index:-1; inset:0; content:"";
-  background:linear-gradient(110deg,#101719f6,#101719cb),url("./sprint-cover.webp?v=bad52daebffa") center / cover;
+  background:linear-gradient(110deg,#101719f6,#101719cb),url("./sprint-cover.webp") center / cover;
 }
 .shell {
   --frame-width:min(100%,max(720px,calc((100dvh - 98px) * 1.7778)));
@@ -31,7 +31,13 @@ a:hover { color:var(--cream) }
 }
 .game-plane { width:100%; aspect-ratio:16 / 9; position:relative; overflow:hidden }
 canvas { display:block; position:absolute; inset:0; width:100%; height:100%; outline:none }
+.stage[data-screen="setup"] canvas:first-child { touch-action:pan-y }
 #game-ui { pointer-events:none; image-rendering:pixelated }
+.game-error {
+  position:absolute; z-index:1; inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  max-width:min(90%,32rem); margin:0; padding:1rem 1.2rem; border:1px solid #ffffff26;
+  background:#142b30; color:#fff0c5; text-align:center;
+}
 .stage:fullscreen { width:100%; height:100%; aspect-ratio:auto; max-width:none; border:0; border-radius:0; background:#080d11 }
 .stage:fullscreen .game-plane { width:min(100vw,calc(100dvh * 1.7778)) }
 .toolbar,.title-screen,.hud,.veil {

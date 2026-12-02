@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Красная воксельная машина</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0;background:#16222c;color:#f8f1e4;font:16px system-ui,sans-serif }
+  main { width:min(1920px,calc(100% - 24px));margin:14px auto }
+  h1 { font-size:1.25rem;margin:0 0 12px }
+  .stage { position:relative;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:#57c2f7 url('./still.png') center/cover }
+  [data-mode=car] .stage { background:#343638 url('./car-still.png') center/cover }
+  [data-mode=race] [data-car-controls], [data-mode=car] [data-track-front] { display:none }
+  canvas { display:block;width:100%;height:100%;visibility:hidden;touch-action:none;cursor:grab }
+  canvas[data-ready] { visibility:visible }
+  canvas:active { cursor:grabbing }
+  .stage:fullscreen { border-radius:0 }
+  .stage:fullscreen canvas { object-fit:contain; background:#101820 }
+  .fullscreen { position:absolute; left:12px; bottom:12px }
+  footer { display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap }
+  button { font:inherit;border:1px solid #8697a3;background:#26394a;color:inherit;border-radius:5px;padding:6px 10px }
+  span { font-size:.9rem;color:#cbdce9 }
+</style>
+</head>
+<body data-mode="car">
+<main>
+  <h1>Красная воксельная машина</h1>
+  <div class="stage">
+    <canvas width="1200" height="675" tabindex="0" aria-label="Воксельная сцена"></canvas>
+    <button class="fullscreen" type="button" aria-pressed="false" title="Полный экран (F)">Полный экран</button>
+  </div>
+  <footer><button type="button" disabled>Исходный ракурс</button><button type="button" data-track-front data-pose="front" disabled>Спереди</button><span role="status">Загрузка сцены…</span></footer>
+  <footer data-car-controls>
+    <button data-pose="front" type="button" disabled>Спереди</button>
+    <button data-pose="rear" type="button" disabled>Сзади</button>
+    <button data-pose="side" type="button" disabled>Сбоку</button>
+    <button data-pose="top" type="button" disabled>Сверху</button>
+    <button data-pose="bottom" type="button" disabled>Снизу</button>
+  </footer>
+</main>
+<script type="module">
+  const canvas=document.querySelector('canvas');
+  const status=document.querySelector('[role=status]'), reset=document.querySelector('footer button');
+  const stage=document.querySelector('.stage'), fullscreen=document.querySelector('.fullscreen');
+  async function toggleFullscreen(){
+    try{
+      if(document.fullscreenElement===stage)await document.exitFullscreen();
+      else await stage.requestFullscreen();
+    }catch{
+      fullscreen.title='Браузер не разрешил полноэкранный режим';
+    }
+  }
+  fullscreen.hidden=!document.fullscreenEnabled;
+  fullscreen.addEventListener('click',()=>{canvas.focus({preventScroll:true});void toggleFullscreen();});
+  document.addEventListener('fullscreenchange',()=>{
+    const active=document.fullscreenElement===stage;
+    fullscreen.textContent=active?'Выйти из полного экрана':'Полный экран';
+    fullscreen.setAttribute('aria-pressed',String(active));
+  });
+  window.addEventListener('keydown',event=>{
+    if(event.code==='KeyF'&&!event.repeat&&document.fullscreenEnabled){
+      event.preventDefault();void toggleFullscreen();
+    }
+  });
+  const studio=document.querySelector('body')?.dataset.mode==='car';
+  const params=new URLSearchParams(location.search);
+  const requestedModel=params.get('model');
+  const model=studio?(['scarlet','sakura','farm','canyon','safari'].includes(requestedModel)?requestedModel:'scarlet'):null;
+  const includePilot=params.get('pilot')!=='0';
+  const views=studio?Array.from(document.querySelectorAll('[data-car-controls] [data-pose]')):
+    [document.querySelector('[data-track-front]')].filter(Boolean);
+  const poses={front:[Math.PI,0],rear:[0,0],side:[-Math.PI/2,0],top:[-Math.PI/2,Math.PI/2],bottom:[-Math.PI/2,-Math.PI/2]};
+  const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+  let initial,camera,worker,pointer,scheduled,ready=false;
+  const timeout=setTimeout(()=>fail('Превышено время запуска GPU'),15000);
+
+  function fail(message){
+    clearTimeout(timeout);
+    ready=false;
+    worker?.terminate();
+    worker=undefined;
+    delete canvas.dataset.ready;
+    reset.disabled=true;
+    for(const button of views) button.disabled=true;
+    status.textContent=message;
+  }
+  function activePose(){
+    if(studio)return camera;
+    const turn=Math.min(1,1-Math.cos(camera.yaw-initial.yaw));
+    const target=initial.target.map((value,i)=>value+(initial.carFocus[i]-value)*turn);
+    const lateral=Math.sin(camera.yaw)*Math.cos(camera.pitch);
+    const edge=lateral<0?-5.15:5.35;
+    const clearance=lateral===0?Infinity:(edge-target[0])/lateral;
+    return {...camera,target,dist:Math.min(camera.dist,clearance)};
+  }
+  function update(){
+    if(!ready||scheduled)return;
+    scheduled=requestAnimationFrame(()=>{
+      scheduled=undefined;
+      if(ready)worker.postMessage({camera:activePose()});
+    });
+  }
+  function move(yaw,pitch,zoom=1){
+    if (!ready) return;
+    if(studio){
+      camera.yaw+=yaw;
+      camera.pitch=clamp(camera.pitch+pitch,-Math.PI/2,Math.PI/2);
+      camera.orthoHeight=clamp(camera.orthoHeight*zoom,1.9,6);
+    }else{
+      camera.yaw+=yaw;
+      camera.pitch=clamp(camera.pitch+pitch,.037,.58);
+      camera.dist=clamp(camera.dist*zoom,8,19);
+    }
+    update();
+  }
+  async function start(){
+    if(!navigator.gpu||!canvas.transferControlToOffscreen)throw new Error('WebGPU недоступен в этом браузере');
+    const response=await fetch(studio?'./inspect/'+model+'/camera.json':'./camera.json',{signal:AbortSignal.timeout(5000)});
+    if(!response.ok)throw new Error('Камера недоступна');
+    initial=await response.json();
+    camera={...initial};
+    const offscreen=canvas.transferControlToOffscreen();
+    worker=new Worker('./viewer-worker.mjs',{type:'module'});
+    worker.onerror=()=>fail('Не удалось запустить рендер сцены');
+    worker.onmessage=({data})=>{
+      if(data.error){fail(data.error);return;}
+      if(!data.ready)return;
+      clearTimeout(timeout);
+      ready=true;
+      canvas.dataset.ready='';
+      reset.disabled=false;
+      for(const button of views) button.disabled=false;
+      status.textContent='Перетаскивание поворачивает камеру. Колесо меняет приближение.';
+      if(document.hidden)worker.postMessage({paused:true});
+    };
+    worker.postMessage({canvas:offscreen,camera,studio,model,includePilot},[offscreen]);
+  }
+  reset.addEventListener('click',()=>{camera={...initial};update();});
+  document.addEventListener('visibilitychange',()=>worker?.postMessage({paused:document.hidden}));
+  for(const button of views) button.addEventListener('click',()=>{
+    const [yaw,pitch]=poses[button.dataset.pose];
+    camera={...initial,yaw,pitch:studio?pitch:.13};
+    update();
+  });
+  canvas.addEventListener('pointerdown',event=>{
+    if(!ready)return;
+    pointer=event.pointerId;
+    canvas.setPointerCapture(pointer);
+    canvas.focus();
+  });
+  canvas.addEventListener('pointermove',event=>{
+    if(event.pointerId===pointer)move(-event.movementX*.004,event.movementY*.004);
+  });
+  canvas.addEventListener('lostpointercapture',()=>{pointer=undefined;});
+  canvas.addEventListener('wheel',event=>{
+    if(!ready)return;
+    event.preventDefault();
+    move(0,0,Math.exp(Math.sign(event.deltaY)*.105));
+  },{passive:false});
+  const keys={ArrowLeft:[.08,0],ArrowRight:[-.08,0],ArrowUp:[0,.08],ArrowDown:[0,-.08],'+':[0,0,.9],'-':[0,0,1.1]};
+  canvas.addEventListener('keydown',event=>{
+    if(!ready||!Object.hasOwn(keys,event.key))return;
+    event.preventDefault();
+    move(...keys[event.key]);
+  });
+  start().catch(error=>fail(error.message));
+</script>
+</body>
+</html>

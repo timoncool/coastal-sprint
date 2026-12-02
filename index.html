@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="ru">
 <head>
+  <meta name="voxel-racing-build" content="514d4d571f4ed994056b47c64a58a892aa45cb98">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
   <meta name="description" content="Воксельная аркадная гонка по побережью. Дневной и ночной заезды с оружием на трассе.">
   <title>Voxel Racing</title>
-  <link rel="stylesheet" href="./sprint.css?v=bad52daebffa">
-  <script type="module" src="./sprint-ui.mjs?v=bad52daebffa"></script>
+  <link rel="stylesheet" href="./sprint.css">
+  <script type="module" src="./sprint-ui.mjs"></script>
 </head>
 <body>
 <main class="shell">
@@ -16,14 +17,19 @@
       <span class="flag" aria-hidden="true"></span>
       <span>Voxel Racing</span>
     </a>
-    <a class="scene-link" href="./viewer.html?v=bad52daebffa">Осмотр трассы ↗</a>
+    <nav style="display:flex;gap:16px" aria-label="Просмотрщики">
+      <a class="scene-link" href="./music.html">Музыка ↗</a>
+      <a class="scene-link" href="./viewer.html">Осмотр трассы ↗</a>
+    </nav>
   </header>
   <section class="stage" data-screen="menu" data-course="day" aria-label="Игровое поле">
     <div class="game-plane">
     <canvas width="1200" height="675" tabindex="-1" aria-label="Гоночная трасса"></canvas>
     <canvas id="game-ui" width="600" height="338" aria-hidden="true"></canvas>
+    <p id="game-error" class="game-error" role="alert" hidden></p>
     <div class="toolbar">
       <button type="button" id="help" class="tool" aria-label="Помощь" title="Помощь">?</button>
+      <button type="button" id="music-toggle" class="tool" aria-pressed="false" aria-label="Включить музыку (M)" title="Включить музыку (M)">♪</button>
       <button type="button" id="sound" class="tool" aria-pressed="false" aria-label="Включить звук" title="Включить звук"><span class="speaker" aria-hidden="true"></span></button>
       <button type="button" id="fullscreen" class="tool" aria-pressed="false" aria-label="Полный экран" title="Полный экран (F)"><span class="expand" aria-hidden="true"></span></button>
       <button type="button" id="pause" title="Пауза (Esc)" hidden>Пауза</button>
@@ -35,6 +41,18 @@
         <button type="button" id="start" class="primary" disabled>Старт <span aria-hidden="true">↗</span></button>
         <p id="load-status" class="load-status" role="status">Загружаем трассу…</p>
       </div>
+    </section>
+
+    <section class="veil" id="setup" aria-labelledby="setup-title" hidden>
+      <h2 id="setup-title">Выбор машины</h2>
+      <div id="car-choices" role="group" aria-label="Выбор машины"></div>
+      <p id="garage-status" role="status"></p>
+      <div role="group" aria-label="Режим гонки">
+        <button type="button" id="mode-combat" aria-pressed="true">Боевой</button>
+        <button type="button" id="mode-classic" aria-pressed="false">Без оружия</button>
+      </div>
+      <button type="button" id="setup-back">Назад</button>
+      <button type="button" id="race-go">Начать заезд</button>
     </section>
 
     <section class="hud" id="hud" aria-label="Показатели заезда" hidden>
@@ -49,7 +67,7 @@
         <label>Кузов <progress id="health" value="100" max="100"></progress><b id="health-value">100%</b></label>
         <label>Нитро <progress id="boost" value="1" max="1"></progress></label>
       </div>
-      <div class="weapons panel" aria-label="Боезапас">
+      <div class="weapons panel" id="weapon-hud" aria-label="Боезапас">
         <span class="slot gun" data-unarmed><small>Пулемёт</small><b id="gun-ammo">—</b><kbd>ЛКМ</kbd></span>
         <span class="slot rocket" data-unarmed><small>Ракета</small><b id="rocket-ammo">—</b><kbd>ПКМ</kbd></span>
         <span class="slot mine" data-unarmed><small>Мина</small><b id="mine-ammo">—</b><kbd>Колесо</kbd></span>
@@ -82,11 +100,11 @@
         <h2 id="help-title">Управление</h2>
         <dl>
           <dt>Руль и педали</dt><dd>WASD или стрелки. Удерживай S для заднего хода.</dd>
-          <dt>Нитро и ручник</dt><dd>Shift и Пробел. Удерживай C, чтобы посмотреть назад.</dd>
-          <dt>Оружие</dt><dd>ЛКМ или Z — пулемёт, ПКМ или X — ракета, прокрутка колеса, нажатие на колесо или V — мина.</dd>
+          <dt>Нитро и ручник</dt><dd>Shift и Пробел. V переключает ракурс. Удерживай C, чтобы посмотреть назад.</dd>
+          <dt>Оружие</dt><dd>ЛКМ или Z — пулемёт, ПКМ или X — ракета, колесо мыши или Q — мина.</dd>
           <dt>Ящики на трассе</dt><dd>Подбирай ящики ради оружия и боезапаса. При полном запасе ящик даёт 100 очков.</dd>
           <dt>Заряд нитро</dt><dd>Держись за другой машиной, чтобы набрать скорость и нитро. Близкий проезд без касания, управляемый занос и езда по встречной тоже пополняют запас.</dd>
-          <dt>Меню</dt><dd>Esc — пауза, R — заново, F — полный экран, L — фары.</dd>
+          <dt>Меню</dt><dd>Esc — пауза, R — заново, F — полный экран, L — фары, M — музыка.</dd>
         </dl>
         <button type="button" class="primary" id="help-close">Назад <span aria-hidden="true">↵</span></button>
       </section>
@@ -94,8 +112,8 @@
     </div>
   </section>
   <footer class="controls">
-    <div><strong>Вождение</strong><span><kbd>WASD</kbd> или <kbd>↑↓←→</kbd> · <kbd>Shift</kbd> нитро · <kbd>Пробел</kbd> ручник · <kbd>C</kbd> назад</span></div>
-    <div><strong>Оружие</strong><span><kbd>ЛКМ / Z</kbd> пулемёт · <kbd>ПКМ / X</kbd> ракета · <kbd>Колесо / V</kbd> мина</span></div>
+    <div><strong>Вождение</strong><span><kbd>WASD</kbd> или <kbd>↑↓←→</kbd> · <kbd>Shift</kbd> нитро · <kbd>Пробел</kbd> ручник · <kbd>V</kbd> смена ракурса · <kbd>C</kbd> взгляд назад</span></div>
+    <div><strong>Оружие</strong><span><kbd>ЛКМ / Z</kbd> пулемёт · <kbd>ПКМ / X</kbd> ракета · <kbd>Колесо / Q</kbd> мина</span></div>
     <div class="settings">
       <label><input id="headlights" type="checkbox" checked> Фары</label>
       <label><input id="blur" type="checkbox" checked> Размытие</label>

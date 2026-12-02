@@ -9,8 +9,8 @@
   body { margin:0;background:#16222c;color:#f8f1e4;font:16px system-ui,sans-serif }
   main { width:min(1920px,calc(100% - 24px));margin:14px auto }
   h1 { font-size:1.25rem;margin:0 0 12px }
-  .stage { position:relative;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:#57c2f7 url('./still.png?v=bad52daebffa') center/cover }
-  [data-mode=car] .stage { background:#343638 url('./car-still.png?v=bad52daebffa') center/cover }
+  .stage { position:relative;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:#57c2f7 url('./still.png') center/cover }
+  [data-mode=car] .stage { background:#343638 url('./car-still.png') center/cover }
   [data-mode=race] [data-car-controls], [data-mode=car] [data-track-front] { display:none }
   canvas { display:block;width:100%;height:100%;visibility:hidden;touch-action:none;cursor:grab }
   canvas[data-ready] { visibility:visible }
@@ -64,6 +64,10 @@
     }
   });
   const studio=document.querySelector('body')?.dataset.mode==='car';
+  const params=new URLSearchParams(location.search);
+  const requestedModel=params.get('model');
+  const model=studio?(['scarlet','sakura','farm','canyon','safari'].includes(requestedModel)?requestedModel:'scarlet'):null;
+  const includePilot=params.get('pilot')!=='0';
   const views=studio?Array.from(document.querySelectorAll('[data-car-controls] [data-pose]')):
     [document.querySelector('[data-track-front]')].filter(Boolean);
   const poses={front:[Math.PI,0],rear:[0,0],side:[-Math.PI/2,0],top:[-Math.PI/2,Math.PI/2],bottom:[-Math.PI/2,-Math.PI/2]};
@@ -79,7 +83,7 @@
     delete canvas.dataset.ready;
     reset.disabled=true;
     for(const button of views) button.disabled=true;
-    status.textContent=message+'. Показан стартовый кадр.';
+    status.textContent=message;
   }
   function activePose(){
     if(studio)return camera;
@@ -112,12 +116,12 @@
   }
   async function start(){
     if(!navigator.gpu||!canvas.transferControlToOffscreen)throw new Error('WebGPU недоступен в этом браузере');
-    const response=await fetch(studio?'./car-camera.json?v=bad52daebffa':'./camera.json?v=bad52daebffa',{signal:AbortSignal.timeout(5000)});
+    const response=await fetch(studio?'./inspect/'+model+'/camera.json':'./camera.json',{signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error('Камера недоступна');
     initial=await response.json();
     camera={...initial};
     const offscreen=canvas.transferControlToOffscreen();
-    worker=new Worker('./viewer-worker.mjs?v=bad52daebffa',{type:'module'});
+    worker=new Worker('./viewer-worker.mjs',{type:'module'});
     worker.onerror=()=>fail('Не удалось запустить рендер сцены');
     worker.onmessage=({data})=>{
       if(data.error){fail(data.error);return;}
@@ -130,7 +134,7 @@
       status.textContent='Перетаскивание поворачивает камеру. Колесо меняет приближение.';
       if(document.hidden)worker.postMessage({paused:true});
     };
-    worker.postMessage({canvas:offscreen,camera,studio},[offscreen]);
+    worker.postMessage({canvas:offscreen,camera,studio,model,includePilot},[offscreen]);
   }
   reset.addEventListener('click',()=>{camera={...initial};update();});
   document.addEventListener('visibilitychange',()=>worker?.postMessage({paused:document.hidden}));
