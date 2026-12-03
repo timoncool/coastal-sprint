@@ -40,6 +40,11 @@
   </footer>
 </main>
 <script type="module">
+  import {pageLanguage,savedLanguage,translate} from './sprint-locale.mjs?v=e147088eaa53';
+
+  const language=savedLanguage(new URLSearchParams(location.search).get('lang'));
+  const t=phrase=>translate(language,phrase);
+  pageLanguage(document)(language);
   const canvas=document.querySelector('canvas');
   const status=document.querySelector('[role=status]'), reset=document.querySelector('footer button');
   const stage=document.querySelector('.stage'), fullscreen=document.querySelector('.fullscreen');
@@ -48,14 +53,14 @@
       if(document.fullscreenElement===stage)await document.exitFullscreen();
       else await stage.requestFullscreen();
     }catch{
-      fullscreen.title='Браузер не разрешил полноэкранный режим';
+      fullscreen.title=t('Браузер не разрешил полноэкранный режим');
     }
   }
   fullscreen.hidden=!document.fullscreenEnabled;
   fullscreen.addEventListener('click',()=>{canvas.focus({preventScroll:true});void toggleFullscreen();});
   document.addEventListener('fullscreenchange',()=>{
     const active=document.fullscreenElement===stage;
-    fullscreen.textContent=active?'Выйти из полного экрана':'Полный экран';
+    fullscreen.textContent=t(active?'Выйти из полного экрана':'Полный экран');
     fullscreen.setAttribute('aria-pressed',String(active));
   });
   window.addEventListener('keydown',event=>{
@@ -83,7 +88,7 @@
     delete canvas.dataset.ready;
     reset.disabled=true;
     for(const button of views) button.disabled=true;
-    status.textContent=message;
+    status.textContent=t(message);
   }
   function activePose(){
     if(studio)return camera;
@@ -121,7 +126,7 @@
     initial=await response.json();
     camera={...initial};
     const offscreen=canvas.transferControlToOffscreen();
-    worker=new Worker('./viewer-worker.mjs',{type:'module'});
+    worker=new Worker('./viewer-worker.mjs?v=e147088eaa53',{type:'module'});
     worker.onerror=()=>fail('Не удалось запустить рендер сцены');
     worker.onmessage=({data})=>{
       if(data.error){fail(data.error);return;}
@@ -131,7 +136,7 @@
       canvas.dataset.ready='';
       reset.disabled=false;
       for(const button of views) button.disabled=false;
-      status.textContent='Перетаскивание поворачивает камеру. Колесо меняет приближение.';
+      status.textContent=t('Перетаскивание поворачивает камеру. Колесо меняет приближение.');
       if(document.hidden)worker.postMessage({paused:true});
     };
     worker.postMessage({canvas:offscreen,camera,studio,model,includePilot},[offscreen]);

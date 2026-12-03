@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta name="voxel-racing-build" content="514d4d571f4ed994056b47c64a58a892aa45cb98">
+  <meta name="voxel-racing-build" content="e147088eaa532e8af7f88f0e53feee898d90bcb52c44b4101d63b34da31cfbb8">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
   <meta name="description" content="Воксельная аркадная гонка по побережью. Дневной и ночной заезды с оружием на трассе.">
   <title>Voxel Racing</title>
-  <link rel="stylesheet" href="./sprint.css">
-  <script type="module" src="./sprint-ui.mjs"></script>
+  <link rel="stylesheet" href="./sprint.css?v=e147088eaa53">
+  <script type="module" src="./sprint-ui.mjs?v=e147088eaa53"></script>
 </head>
 <body>
 <main class="shell">
@@ -17,7 +17,7 @@
       <span class="flag" aria-hidden="true"></span>
       <span>Voxel Racing</span>
     </a>
-    <nav style="display:flex;gap:16px" aria-label="Просмотрщики">
+    <nav class="masthead-links" aria-label="Просмотрщики">
       <a class="scene-link" href="./music.html">Музыка ↗</a>
       <a class="scene-link" href="./viewer.html">Осмотр трассы ↗</a>
     </nav>
@@ -28,6 +28,7 @@
     <canvas id="game-ui" width="600" height="338" aria-hidden="true"></canvas>
     <p id="game-error" class="game-error" role="alert" hidden></p>
     <div class="toolbar">
+      <button type="button" id="settings" class="tool" aria-label="Настройки" aria-controls="settings-panel" aria-expanded="false" title="Настройки">⚙</button>
       <button type="button" id="help" class="tool" aria-label="Помощь" title="Помощь">?</button>
       <button type="button" id="music-toggle" class="tool" aria-pressed="false" aria-label="Включить музыку (M)" title="Включить музыку (M)">♪</button>
       <button type="button" id="sound" class="tool" aria-pressed="false" aria-label="Включить звук" title="Включить звук"><span class="speaker" aria-hidden="true"></span></button>
@@ -51,8 +52,20 @@
         <button type="button" id="mode-combat" aria-pressed="true">Боевой</button>
         <button type="button" id="mode-classic" aria-pressed="false">Без оружия</button>
       </div>
+      <label><input id="race-rain" type="checkbox"> Дождь</label>
       <button type="button" id="setup-back">Назад</button>
       <button type="button" id="race-go">Начать заезд</button>
+    </section>
+
+    <section class="veil" id="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <h2 id="settings-title">Настройки</h2>
+      <label><input id="headlights" type="checkbox" checked> Фары</label>
+      <label><input id="blur" type="checkbox" checked> Размытие</label>
+      <label><input id="pixel-art" type="checkbox"> Пиксели</label>
+      <label><input id="settings-sound" type="checkbox"> Звуковые эффекты</label>
+      <label><input id="settings-music" type="checkbox"> Музыка</label>
+      <button id="language" type="button" lang="en" aria-label="Switch to English">EN</button>
+      <button id="settings-close" type="button">Готово</button>
     </section>
 
     <section class="hud" id="hud" aria-label="Показатели заезда" hidden>
@@ -114,10 +127,6 @@
   <footer class="controls">
     <div><strong>Вождение</strong><span><kbd>WASD</kbd> или <kbd>↑↓←→</kbd> · <kbd>Shift</kbd> нитро · <kbd>Пробел</kbd> ручник · <kbd>V</kbd> смена ракурса · <kbd>C</kbd> взгляд назад</span></div>
     <div><strong>Оружие</strong><span><kbd>ЛКМ / Z</kbd> пулемёт · <kbd>ПКМ / X</kbd> ракета · <kbd>Колесо / Q</kbd> мина</span></div>
-    <div class="settings">
-      <label><input id="headlights" type="checkbox" checked> Фары</label>
-      <label><input id="blur" type="checkbox" checked> Размытие</label>
-    </div>
   </footer>
 </main>
 </body>
