@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta name="voxel-racing-build" content="e147088eaa532e8af7f88f0e53feee898d90bcb52c44b4101d63b34da31cfbb8">
+  <meta name="voxel-racing-build" content="01ccd077761559ecc319fe7a83b9e34db3591cbb">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
-  <meta name="description" content="Воксельная аркадная гонка по побережью. Дневной и ночной заезды с оружием на трассе.">
+  <meta name="description" content="Воксельная аркадная гонка по побережью. Четыре заезда — днём, ночью, под дождём и на закате.">
   <title>Voxel Racing</title>
-  <link rel="stylesheet" href="./sprint.css?v=e147088eaa53">
-  <script type="module" src="./sprint-ui.mjs?v=e147088eaa53"></script>
+  <link rel="stylesheet" href="./sprint.css?v=01ccd07">
+  <script type="module" src="./sprint-ui.mjs?v=01ccd07"></script>
 </head>
 <body>
 <main class="shell">
@@ -52,7 +52,6 @@
         <button type="button" id="mode-combat" aria-pressed="true">Боевой</button>
         <button type="button" id="mode-classic" aria-pressed="false">Без оружия</button>
       </div>
-      <label><input id="race-rain" type="checkbox"> Дождь</label>
       <button type="button" id="setup-back">Назад</button>
       <button type="button" id="race-go">Начать заезд</button>
     </section>
@@ -62,8 +61,10 @@
       <label><input id="headlights" type="checkbox" checked> Фары</label>
       <label><input id="blur" type="checkbox" checked> Размытие</label>
       <label><input id="pixel-art" type="checkbox"> Пиксели</label>
-      <label><input id="settings-sound" type="checkbox"> Звуковые эффекты</label>
-      <label><input id="settings-music" type="checkbox"> Музыка</label>
+      <label for="effects-volume">Громкость эффектов</label>
+      <input type="range" id="effects-volume" min="0" max="100" value="65">
+      <label for="music-volume">Громкость музыки</label>
+      <input type="range" id="music-volume" min="0" max="100" value="65">
       <button id="language" type="button" lang="en" aria-label="Switch to English">EN</button>
       <button id="settings-close" type="button">Готово</button>
     </section>
@@ -102,7 +103,7 @@
         <p id="result" hidden></p>
         <div class="dialog-actions">
           <button type="button" class="primary" id="resume">Продолжить <span aria-hidden="true">↗</span></button>
-          <button type="button" class="primary" id="next" hidden>Дальше · ночной заезд <span aria-hidden="true">↗</span></button>
+          <button type="button" class="primary" id="next" hidden>Дальше</button>
           <button type="button" id="restart">Начать заново</button>
           <button type="button" id="stop">Выйти в меню</button>
         </div>

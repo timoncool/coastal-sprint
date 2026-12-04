@@ -40,7 +40,7 @@
   </footer>
 </main>
 <script type="module">
-  import {pageLanguage,savedLanguage,translate} from './sprint-locale.mjs?v=e147088eaa53';
+  import {pageLanguage,savedLanguage,translate} from './sprint-locale.mjs';
 
   const language=savedLanguage(new URLSearchParams(location.search).get('lang'));
   const t=phrase=>translate(language,phrase);
@@ -126,7 +126,7 @@
     initial=await response.json();
     camera={...initial};
     const offscreen=canvas.transferControlToOffscreen();
-    worker=new Worker('./viewer-worker.mjs?v=e147088eaa53',{type:'module'});
+    worker=new Worker('./viewer-worker.mjs',{type:'module'});
     worker.onerror=()=>fail('Не удалось запустить рендер сцены');
     worker.onmessage=({data})=>{
       if(data.error){fail(data.error);return;}

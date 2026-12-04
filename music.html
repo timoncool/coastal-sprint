@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Музыка · Voxel Racing</title>
-  <link rel="stylesheet" href="./sprint.css?v=e147088eaa53">
-  <script type="module" src="./music/player.mjs?v=e147088eaa53"></script>
+  <link rel="stylesheet" href="./sprint.css?v=01ccd07">
+  <script type="module" src="./music/player.mjs?v=01ccd07"></script>
   <style>
     .music-shell {max-width:760px;margin:0 auto;padding:20px clamp(15px,4vw,30px)}
     .deck {background:#10232cee;border:1px solid #77969d55;border-radius:12px;padding:clamp(18px,5vw,36px)}
@@ -15,7 +15,9 @@
     .track-list small {color:var(--muted)}
     .track-list button[aria-pressed=true] {color:#ffdb89;background:#23424c;border-color:#ffc8799c}
     .transport {display:flex;align-items:center;gap:13px;margin-top:21px}
-    .transport progress {display:block;width:100%;height:12px;accent-color:#ffce78}
+    .transport input[type=range],.volume-control input {display:block;width:100%;min-height:24px;accent-color:#ffce78}
+    .volume-control {display:grid;grid-template-columns:auto minmax(72px,180px) 4ch;align-items:center;gap:12px;margin-top:12px}
+    .volume-control output {text-align:right;font-variant-numeric:tabular-nums}
     #play-status {font-size:14px;color:var(--muted);min-height:1.4em;margin:16px 0 0}
   </style>
 </head>
@@ -30,8 +32,13 @@
     <ul class="track-list" id="track-list" aria-label="Темы"></ul>
     <div class="transport">
       <button id="stop" type="button" disabled>Стоп</button>
-      <progress id="position" value="0" max="1" aria-label="Позиция в лупе"></progress>
+      <input type="range" id="position" min="0" value="0" max="1" step="0.1" aria-label="Позиция в лупе" disabled>
       <output id="elapsed" aria-label="Прошло">0:00</output>
+    </div>
+    <div class="volume-control">
+      <label for="player-volume">Громкость</label>
+      <input type="range" id="player-volume" min="0" max="400" step="1" value="100">
+      <output id="player-volume-value" for="player-volume">100%</output>
     </div>
     <p id="play-status" role="status">Выбери тему для прослушивания.</p>
   </section>
